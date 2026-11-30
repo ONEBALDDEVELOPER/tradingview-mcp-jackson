@@ -40,7 +40,11 @@ showLabels = input.bool(true, "Show stage labels", group=grpD)
 showDash   = input.bool(true, "Show dashboard", group=grpD)
 dashPos    = input.string("Top Right", "Dashboard position", options=["Top Right", "Top Left", "Bottom Right", "Bottom Left"], group=grpD)
 lblSizeIn  = input.string("Small", "Label size", options=["Tiny", "Small", "Normal", "Large"], group=grpD)
-keepDone   = input.bool(true, "Keep finished setups on the chart (grey)", group=grpD)
+hideStop   = input.bool(false, "Hide STOPPED trades (lines + labels)", group=grpD)
+hideTgt    = input.bool(false, "Hide TAKE-PROFIT trades", group=grpD)
+hideInval  = input.bool(false, "Hide INVALIDATED / skipped setups", group=grpD)
+hideExp    = input.bool(false, "Hide EXPIRED / time-exit / replaced setups", group=grpD)
+hideAfter  = input.int(0, "Hide after (bars since finished, 0 = immediately)", minval=0, group=grpD, tooltip="Applies to the types ticked above. Unticked types stay on the chart (grey).")
 buyCol     = input.color(color.new(#26a69a, 0), "Buy colour", group=grpD)
 sellCol    = input.color(color.new(#ef5350, 0), "Sell colour", group=grpD)
 
@@ -74,6 +78,34 @@ f_addPivot(int[] pvT, float[] pvP, int[] pvI, float[] pvW, int typ, float p, int
             array.shift(pvW)
     array.size(pvT)
 
+// Registers a finished setup's drawings for deletion (hideAfter bars from now).
+f_reg(line[] dl, int[] dlb, label[] db, int[] dbb, line l1, line l2, line l3, line l4, label b1, label b2, label b3, label b4) =>
+    if not na(l1)
+        array.push(dl, l1)
+        array.push(dlb, bar_index)
+    if not na(l2)
+        array.push(dl, l2)
+        array.push(dlb, bar_index)
+    if not na(l3)
+        array.push(dl, l3)
+        array.push(dlb, bar_index)
+    if not na(l4)
+        array.push(dl, l4)
+        array.push(dlb, bar_index)
+    if not na(b1)
+        array.push(db, b1)
+        array.push(dbb, bar_index)
+    if not na(b2)
+        array.push(db, b2)
+        array.push(dbb, bar_index)
+    if not na(b3)
+        array.push(db, b3)
+        array.push(dbb, bar_index)
+    if not na(b4)
+        array.push(db, b4)
+        array.push(dbb, bar_index)
+    array.size(dl)
+
 // Everything is written in "up space": buys use the real series, sells use negated series (sgn = -1).
 // Real price = sgn * up-space price. Returns [stage, level, protected, stop, target, event].
 // Stages: 0 none, 1 indication done (waiting for the correction), 2 correcting near the line (ARMED), 3 in the trade.
@@ -99,6 +131,13 @@ f_ct(float hiS, float loS, float opS, float clS, float hiW, float loW, float sgn
     var line lnSl = na
     var line lnTp = na
     var label lbA = na
+    var label lbR = na
+    var label lbE = na
+    var label lbO = na
+    var line[]  dnL = array.new_line()
+    var int[]   dnLb = array.new_int()
+    var label[] dnB = array.new_label()
+    var int[]   dnBb = array.new_int()
     int evt = 0
     color c = sgn > 0 ? buyCol : sellCol
     string tag = (sgn > 0 ? "BUY " : "SELL ")
@@ -144,6 +183,12 @@ f_ct(float hiS, float loS, float opS, float clS, float hiW, float loW, float sgn
                         line.set_color(lnL, greyC)
                     if not na(lnP)
                         line.set_color(lnP, greyC)
+                    if hideExp
+                        f_reg(dnL, dnLb, dnB, dnBb, lnL, lnP, na, na, lbA, lbR, lbE, lbO)
+                lbA := na
+                lbR := na
+                lbE := na
+                lbO := na
                 st := 1
                 evt := 1
                 lvl := ref
@@ -177,7 +222,7 @@ f_ct(float hiS, float loS, float opS, float clS, float hiW, float loW, float sgn
                             lnSl := line.new(bar_index, sgn * stopS, bar_index + 1, sgn * stopS, color = color.new(color.red, 0), style = line.style_solid)
                             lnTp := line.new(bar_index, sgn * tgtS, bar_index + 1, sgn * tgtS, color = color.new(color.lime, 0), style = line.style_solid)
                         if showLabels
-                            label.new(bar_index, sgn * clS, tag + "ENTRY (break) " + str.tostring(sgn * clS, format.mintick), style = sgn > 0 ? label.style_label_up : label.style_label_down, color = color.new(c, 0), textcolor = color.white, size = lblSize)
+                            lbE := label.new(bar_index, sgn * clS, tag + "ENTRY (break) " + str.tostring(sgn * clS, format.mintick), style = sgn > 0 ? label.style_label_up : label.style_label_down, color = color.new(c, 0), textcolor = color.white, size = lblSize)
                     else
                         st := 0
                         evt := 9
@@ -199,7 +244,7 @@ f_ct(float hiS, float loS, float opS, float clS, float hiW, float loW, float sgn
                     lnSl := line.new(bar_index, sgn * stopS, bar_index + 1, sgn * stopS, color = color.new(color.red, 0), style = line.style_solid)
                     lnTp := line.new(bar_index, sgn * tgtS, bar_index + 1, sgn * tgtS, color = color.new(color.lime, 0), style = line.style_solid)
                 if showLabels
-                    label.new(bar_index, sgn * lvl, tag + "ENTRY " + str.tostring(sgn * lvl, format.mintick), style = sgn > 0 ? label.style_label_up : label.style_label_down, color = color.new(c, 0), textcolor = color.white, size = lblSize)
+                    lbE := label.new(bar_index, sgn * lvl, tag + "ENTRY " + str.tostring(sgn * lvl, format.mintick), style = sgn > 0 ? label.style_label_up : label.style_label_down, color = color.new(c, 0), textcolor = color.white, size = lblSize)
                 // same-bar stop (conservative)
                 if loW <= stopS
                     evt := 6
@@ -218,7 +263,7 @@ f_ct(float hiS, float loS, float opS, float clS, float hiW, float loW, float sgn
                 st := 2
                 evt := 2
                 if showLabels
-                    label.new(bar_index, sgn * lvl, tag + "ARMED", style = sgn > 0 ? label.style_label_up : label.style_label_down, color = color.new(color.orange, 10), textcolor = color.white, size = lblSize)
+                    lbR := label.new(bar_index, sgn * lvl, tag + "ARMED", style = sgn > 0 ? label.style_label_up : label.style_label_down, color = color.new(color.orange, 10), textcolor = color.white, size = lblSize)
         if not na(lnL)
             line.set_x2(lnL, bar_index)
         if not na(lnP)
@@ -229,11 +274,8 @@ f_ct(float hiS, float loS, float opS, float clS, float hiW, float loW, float sgn
                 line.set_color(lnL, greyC)
             if not na(lnP)
                 line.set_color(lnP, greyC)
-            if not keepDone
-                line.delete(lnL)
-                line.delete(lnP)
             if showLabels and evt != 9
-                label.new(bar_index, sgn * lvl, tag + (evt == 4 ? "INVALIDATED (close " + (sgn > 0 ? "below " : "above ") + str.tostring(sgn * protP, format.mintick) + ")" : "EXPIRED"), style = sgn > 0 ? label.style_label_down : label.style_label_up, color = color.new(color.gray, 20), textcolor = color.white, size = lblSize)
+                lbO := label.new(bar_index, sgn * lvl, tag + (evt == 4 ? "INVALIDATED (close " + (sgn > 0 ? "below " : "above ") + str.tostring(sgn * protP, format.mintick) + ")" : "EXPIRED"), style = sgn > 0 ? label.style_label_down : label.style_label_up, color = color.new(color.gray, 20), textcolor = color.white, size = lblSize)
     else if st == 3
         if not na(lnSl)
             line.set_x2(lnSl, bar_index)
@@ -254,16 +296,42 @@ f_ct(float hiS, float loS, float opS, float clS, float hiW, float loW, float sgn
             st := 0
             float px = ex == 6 ? stopS : ex == 7 ? tgtS : clS
             if showLabels
-                label.new(bar_index, sgn * px, tag + (ex == 6 ? "STOP" : ex == 7 ? "TARGET" : "TIME EXIT") + " " + str.tostring(sgn * px, format.mintick), style = sgn > 0 ? (ex == 7 ? label.style_label_down : label.style_label_up) : (ex == 7 ? label.style_label_up : label.style_label_down), color = ex == 7 ? color.new(color.lime, 10) : color.new(color.red, 10), textcolor = color.white, size = lblSize)
+                lbO := label.new(bar_index, sgn * px, tag + (ex == 6 ? "STOP" : ex == 7 ? "TARGET" : "TIME EXIT") + " " + str.tostring(sgn * px, format.mintick), style = sgn > 0 ? (ex == 7 ? label.style_label_down : label.style_label_up) : (ex == 7 ? label.style_label_up : label.style_label_down), color = ex == 7 ? color.new(color.lime, 10) : color.new(color.red, 10), textcolor = color.white, size = lblSize)
             if not na(lnL)
                 line.set_color(lnL, greyC)
             if not na(lnP)
                 line.set_color(lnP, greyC)
-            if not keepDone
-                line.delete(lnL)
-                line.delete(lnP)
-                line.delete(lnSl)
-                line.delete(lnTp)
+    // hide finished setups (by outcome type), immediately or after hideAfter bars
+    if evt >= 4 and evt <= 9
+        bool hid = (evt == 4 or evt == 9) ? hideInval : (evt == 5 or evt == 8) ? hideExp : evt == 6 ? hideStop : hideTgt
+        if hid
+            f_reg(dnL, dnLb, dnB, dnBb, lnL, lnP, lnSl, lnTp, lbA, lbR, lbE, lbO)
+            lnL := na
+            lnP := na
+            lnSl := na
+            lnTp := na
+            lbA := na
+            lbR := na
+            lbE := na
+            lbO := na
+    int nl = array.size(dnL)
+    if nl > 0
+        int j = nl - 1
+        while j >= 0
+            if bar_index - array.get(dnLb, j) >= hideAfter
+                line.delete(array.get(dnL, j))
+                array.remove(dnL, j)
+                array.remove(dnLb, j)
+            j -= 1
+    int nb = array.size(dnB)
+    if nb > 0
+        int j2 = nb - 1
+        while j2 >= 0
+            if bar_index - array.get(dnBb, j2) >= hideAfter
+                label.delete(array.get(dnB, j2))
+                array.remove(dnB, j2)
+                array.remove(dnBb, j2)
+            j2 -= 1
     [st, sgn * lvl, sgn * protP, sgn * stopS, sgn * tgtS, evt]
 
 float hiBody = math.max(open, close)
