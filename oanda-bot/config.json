@@ -169,5 +169,15 @@
       "entry",
       "indication"
     ]
+  },
+  "vwapCross": {
+    "_comment": "The user's TradingView 'VWAP/MVWAP/EMA CROSSOVER' settings. Adds a checklist line to every ICC alert (no alerts of its own).",
+    "enabled": true,
+    "vwapLength": 21,
+    "ema1": 7,
+    "ema2": 25,
+    "rsiLimit": 65,
+    "rsiMin": 51,
+    "mvwapLength": 21
   }
 }

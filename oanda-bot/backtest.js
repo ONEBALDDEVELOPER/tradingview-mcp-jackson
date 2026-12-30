@@ -25,6 +25,7 @@ const { structureBias, HTF, PARENT, legContext, breakthroughOk } = await import(
 const { buildChecklist } = await import('./src/analysis.js');
 const { tfSeconds } = await import('./src/indicators.js');
 const { paramsFor } = await import('./src/params.js');
+const { vwapCross } = await import('./src/vwapcross.js');
 
 const cfg = JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8'));
 const args0 = process.argv.slice(2);
@@ -71,6 +72,7 @@ const RULES = [
   ['Path to target clear', (l) => /in the way|between entry and target/.test(l.text)],
   ['Not chasing', (l) => /ATR from the level/.test(l.text)],
   ['Swept liquidity', (l) => /swept/i.test(l.text)],
+  ['VWAP cross agrees', (l) => /^VWAP cross/.test(l.text)],
   ['No conflict', (l) => /Conflict/.test(l.text)],
 ];
 
@@ -96,6 +98,7 @@ for (const inst of instruments) {
     const sec = tfSeconds(tf);
     const res = {};
     for (const [k, s] of Object.entries(STRAT)) res[k] = s.run(bars, tf, paramsFor(cfg, k, tf, inst));
+    const vc = vwapCross(bars, cfg.vwapCross);
     for (const [k, s] of Object.entries(STRAT)) {
       const otherKey = k === 'indication' ? 'continuation' : 'indication';
       let open = null;
@@ -125,7 +128,7 @@ for (const inst of instruments) {
         const other = oAct && { ...oAct, strategyName: STRAT[otherKey].name };
         const cl = buildChecklist(open, {
           tf, inst, htfBias, zones, lastClose: bars[i].c, cfg: cfg.checklist, params: paramsFor(cfg, k, tf, inst), other,
-          fmt: (p) => (Number.isFinite(p) ? p.toFixed(2) : '-'), tfSec: sec, daily, parentTf, parentLevels,
+          fmt: (p) => (Number.isFinite(p) ? p.toFixed(2) : '-'), tfSec: sec, daily, parentTf, parentLevels, vwap: vc.at(i),
         });
         // the instrument-validation line is about the rule book's scope, not the market: ignore it here
         const lines = cl.lines.filter((l) => !/not yet validated/.test(l.text));

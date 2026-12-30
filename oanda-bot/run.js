@@ -17,6 +17,7 @@ import { runIndication } from './src/strategies/icc-indication.js';
 import { runContinuation } from './src/strategies/icc-continuation.js';
 import { findZones } from './src/zones.js';
 import { paramsFor } from './src/params.js';
+import { vwapCross } from './src/vwapcross.js';
 import { dailyLevels, levelsToDraw } from './src/levels.js';
 import { structureBias, HTF, PARENT, legContext } from './src/bias.js';
 import { buildChecklist, renderChecklist } from './src/analysis.js';
@@ -103,6 +104,7 @@ async function buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, candles) {
   const other = otherActive && { ...otherActive, strategyName: STRAT_NAME[ev.strategy === 'indication' ? 'continuation' : 'indication'] };
   const cl = buildChecklist(ev, {
     tf, inst, htfBias, zones: a.zones, lastClose: bars[ev.bar].c, cfg: cfg.checklist, params, other, fmt: f, tfSec: tfSeconds(tf), daily, parentTf, parentLevels,
+    vwap: cfg.vwapCross?.enabled === false ? null : vwapCross(bars, cfg.vwapCross).at(ev.bar),
   });
 
   const name = inst.label || inst.name;

@@ -2,6 +2,7 @@
 import { zoneFor } from './zones.js';
 import { levelNear, levelInTheWay } from './levels.js';
 import { legContext } from './bias.js';
+import { vwapLine } from './vwapcross.js';
 
 function nyMinutes(tSec) {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -137,6 +138,10 @@ export function buildChecklist(ev, ctx) {
 
   // 7. Scope
   if (!inst.validated) lines.push({ ok: null, text: 'Instrument not yet validated (rules.json scope is XAUUSD)' });
+
+  // VWAP/MVWAP/EMA crossover (the user's TradingView script) at the alert's candle
+  const vl = ctx.vwap && vwapLine(ctx.vwap, ev.side, fmt);
+  if (vl) lines.push(vl);
 
   // 8. Conflict with the other strategy
   if (other && other.stage > 0 && other.side !== ev.side) {
