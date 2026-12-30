@@ -6,6 +6,7 @@
 //   node backtest.js                 all instruments in config.json, 15m / 1h / 4h
 //   node backtest.js XAUUSD 1h       one instrument and timeframe
 //   node backtest.js --bars 3000     candles per timeframe (default 3000; max 5000)
+//   node backtest.js --set strategies.indication.rr=3   try a setting without editing config.json
 // Results are in R (risk multiples) and do not include spread or slippage.
 import fs from 'fs';
 import path from 'path';
@@ -25,7 +26,21 @@ const { buildChecklist } = await import('./src/analysis.js');
 const { tfSeconds } = await import('./src/indicators.js');
 
 const cfg = JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8'));
-const args = process.argv.slice(2);
+const args0 = process.argv.slice(2);
+// --set strategies.indication.rr=3 : try a setting without editing config.json (repeatable)
+const sets = [];
+const args = [];
+for (let i = 0; i < args0.length; i++) {
+  if (args0[i] === '--set') { sets.push(args0[++i]); continue; }
+  args.push(args0[i]);
+}
+for (const kv of sets) {
+  const [k, v] = kv.split('=');
+  const keys = k.split('.');
+  let o = cfg;
+  for (const x of keys.slice(0, -1)) o = o[x];
+  o[keys.at(-1)] = isNaN(Number(v)) ? (v === 'true' ? true : v === 'false' ? false : v) : Number(v);
+}
 const barsArg = args.indexOf('--bars');
 const NBARS = barsArg >= 0 ? Number(args[barsArg + 1]) : 3000;
 const pos = args.filter((a, i) => !a.startsWith('--') && (barsArg < 0 || i !== barsArg + 1));
@@ -135,7 +150,7 @@ const span = (ts) => {
   const d = (x) => new Date(x * 1000).toISOString().slice(0, 10);
   return ts.length ? `${d(Math.min(...ts))} to ${d(Math.max(...ts))}` : '';
 };
-say(`Checklist backtest · ${new Date().toISOString().slice(0, 16)} UTC · ${NBARS} candles per timeframe · R before spread`);
+say(`Checklist backtest · ${new Date().toISOString().slice(0, 16)} UTC · ${NBARS} candles per timeframe · R before spread${sets.length ? ' · ' + sets.join(', ') : ''}`);
 for (const inst of instruments) for (const tf of tfs) for (const k of Object.keys(STRAT)) {
   const T = all.filter((t) => t.inst === inst.name && t.tf === tf && t.strat === k);
   if (!T.length) continue;
