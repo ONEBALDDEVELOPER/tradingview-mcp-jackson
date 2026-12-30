@@ -7,7 +7,7 @@ It never places trades in phase 1.
 OANDA (or Deriv) candles → ICC Indication + ICC Continuation → checklist + chart PNG → Telegram
 ```
 
-- **Instruments:** XAUUSD, BTCUSD, GBPJPY, NAS100, US30, USDJPY (OANDA) and Volatility 15 (1s) Index (Deriv: OANDA doesn't list it)
+- **Instruments:** XAUUSD and GBPJPY (OANDA). To add more, put them back in `instruments` in `config.json`; Deriv symbols are supported for markets OANDA does not list
 - **Timeframes:** 15m, 1H, 4H. The bot checks 20 seconds after every 15-minute close.
 - **Strategies:** ports of `scripts/icc-indication-level.pine` and `scripts/icc-continuation-level.pine` with their default inputs (`config.json → strategies`)
 

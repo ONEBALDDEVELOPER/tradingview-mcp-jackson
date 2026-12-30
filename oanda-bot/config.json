@@ -9,42 +9,10 @@
       "validated": true
     },
     {
-      "name": "BTCUSD",
-      "feed": "deriv",
-      "oanda": "BTC_USD",
-      "deriv": "cryBTCUSD",
-      "_note": "BTC_USD is not tradable on the OANDA account (UK), so Deriv cryBTCUSD is used"
-    },
-    {
       "name": "GBPJPY",
       "feed": "oanda",
       "oanda": "GBP_JPY",
       "deriv": "frxGBPJPY"
-    },
-    {
-      "name": "NAS100",
-      "feed": "oanda",
-      "oanda": "NAS100_USD",
-      "deriv": "OTC_NDX"
-    },
-    {
-      "name": "US30",
-      "feed": "oanda",
-      "oanda": "US30_USD",
-      "deriv": "OTC_DJI"
-    },
-    {
-      "name": "USDJPY",
-      "feed": "oanda",
-      "oanda": "USD_JPY",
-      "deriv": "frxUSDJPY"
-    },
-    {
-      "name": "VOL15_1S",
-      "label": "Volatility 15 (1s) Index",
-      "feed": "deriv",
-      "deriv": "1HZ15V",
-      "contractSize": 1
     }
   ],
   "timeframes": [
