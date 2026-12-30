@@ -192,12 +192,14 @@ function passesHtfFilter(state, key, tf, ev, htfBias) {
   const known = state.setups.includes(setupId);
   let pass = known;
   if (!known && START_STAGES.includes(ev.type)) {
-    // reversals: only at a turn of the parent's swings; breakthroughs: only on the parent's main leg; never once void
+    // reversals: near the end of the parent's current leg; breakthroughs: only on the parent's main leg; never once void.
+    // (The checklist uses the stricter swing-turn test and allows pullback-leg breakthroughs; as filters those cost
+    // profit in the gold backtest of 2026-12-30, so the alert filter keeps the looser rules.)
     const pb = htfBias[PARENT[tf]];
     const rev = ev.strategy === 'indication';
     const ext = rev ? (ev.side === 'SELL' ? Math.max(ev.liquidity, ev.protected) : Math.min(ev.liquidity, ev.protected)) : ev.protected;
     const lg = legContext(pb, ev.side, ext);
-    pass = !cfg.notify.htfFilter?.[tf] || Boolean(lg && !lg.void && (rev ? lg.atExtreme : lg.main === true));
+    pass = !cfg.notify.htfFilter?.[tf] || Boolean(lg && !lg.void && (rev ? lg.nearLegEnd : lg.main === true));
   }
   if (pass && !known) { state.setups.push(setupId); state.setups = state.setups.slice(-500); }
   return pass;

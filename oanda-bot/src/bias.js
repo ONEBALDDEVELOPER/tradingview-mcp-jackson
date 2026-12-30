@@ -55,20 +55,46 @@ export function structureBias(bars, L = 5) {
 
 // Where a setup sits in the parent's swings.
 //   main:      the trade goes with the parent's trend (the bigger leg); false = a pullback leg; null = no clear trend
-//   atExtreme: the setup's swing extreme is at the end of the parent's current leg (a sell at the top of the parent's
-//              up-leg or at its last swing high; a buy at the bottom of its down-leg or at its last swing low)
+//   withLeg:   the trade goes with the parent's CURRENT leg. A parent pullback is a real trend one timeframe down,
+//              so a breakthrough riding it is valid (aim for the parent swing it runs into)
+//   atExtreme: the setup is at a turn of the parent's swings: it tests the parent's last swing on its side
+//              (a sell at the last swing high, a buy at the last swing low), or it is at the end of the current
+//              parent leg AND that leg has travelled at least minRun parent ATRs (a short wiggle is not a swing)
+//   run:       how far the current parent leg has travelled, in parent ATRs
 //   void:      main-leg trade whose parent trend has broken (a close beyond its protected swing)
 //   roomLevel: on a pullback leg, the parent swing the pullback runs into (its LH when buying a downtrend, its HL when selling an uptrend)
-export function legContext(pb, side, ext, tol = 0.3) {
+export const MIN_RUN_ATR = Number(process.env.ICC_MIN_RUN ?? 2);
+export function legContext(pb, side, ext, tol = 0.3, minRun = MIN_RUN_ATR) {
   if (!pb || !Number.isFinite(pb.atr)) return null;
   const want = side === 'BUY' ? 'bullish' : 'bearish';
   const main = pb.bias === want ? true : pb.bias === 'bullish' || pb.bias === 'bearish' ? false : null;
+  const withLeg = side === 'BUY' ? pb.leg === 'up' : pb.leg === 'down';
   const t = tol * pb.atr;
+  const run = (pb.leg === 'up' ? pb.legHigh - pb.lastLow : pb.lastHigh - pb.legLow) / pb.atr;
   let atExtreme = false;
   if (Number.isFinite(ext)) {
-    if (side === 'SELL') atExtreme = pb.leg === 'up' ? ext >= pb.legHigh - t : ext >= pb.lastHigh - t;
-    else atExtreme = pb.leg === 'down' ? ext <= pb.legLow + t : ext <= pb.lastLow + t;
+    const tests = Math.abs(ext - (side === 'SELL' ? pb.lastHigh : pb.lastLow)) <= t;
+    if (side === 'SELL') atExtreme = tests || (pb.leg === 'up' && ext >= pb.legHigh - t && run >= minRun);
+    else atExtreme = tests || (pb.leg === 'down' && ext <= pb.legLow + t && run >= minRun);
+  }
+  // the looser test the 15m alert filter keeps using (it kept more of the profitable 15m reversals in the backtest)
+  let nearLegEnd = false;
+  if (Number.isFinite(ext)) {
+    if (side === 'SELL') nearLegEnd = pb.leg === 'up' ? ext >= pb.legHigh - t : ext >= pb.lastHigh - t;
+    else nearLegEnd = pb.leg === 'down' ? ext <= pb.legLow + t : ext <= pb.lastLow + t;
   }
   const roomLevel = main === false ? (side === 'BUY' ? pb.lastHigh : pb.lastLow) : NaN;
-  return { main, atExtreme, void: main === true && pb.broken, roomLevel };
+  return { main, withLeg, atExtreme, nearLegEnd, run, void: main === true && pb.broken, roomLevel };
+}
+
+// May a breakthrough be taken? On the parent's main leg, or riding the parent's current pullback leg while there is
+// still at least minRoomR of room before the parent swing it runs into (or once that swing has broken).
+export function breakthroughOk(lg, pb, ev, minRoomR = 1) {
+  if (!lg || lg.void) return false;
+  if (lg.main === true) return true;
+  if (!lg.withLeg) return false;
+  if (lg.main === false && pb.broken) return true;
+  const risk = Math.abs(ev.entry - ev.stop), lvl = lg.roomLevel;
+  if (!(risk > 0) || !Number.isFinite(lvl)) return true;
+  return (ev.side === 'BUY' ? lvl - ev.entry : ev.entry - lvl) / risk >= minRoomR;
 }

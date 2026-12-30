@@ -4,7 +4,7 @@ name: ICC signal bot
 # at busy times; the bot catches up on any candles it missed, and never sends the same alert twice.
 on:
   schedule:
-    - cron: '1,16,31,46 * * * *'
+    - cron: '2,17,32,47 * * * *'
   workflow_dispatch: {}
 
 concurrency:

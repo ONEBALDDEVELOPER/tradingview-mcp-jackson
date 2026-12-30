@@ -39,6 +39,8 @@ export function buildChecklist(ev, ctx) {
       lines.push({ ok: true, text: `Main leg: with the ${T(pTf)} ${trend} (${pb.text}); void beyond ${fmt(pb.protected)}` });
     } else if (lg.main === false && pb.broken) {
       lines.push({ ok: true, text: `New leg: the ${T(pTf)} ${trend} has broken in this direction` });
+    } else if (lg.main === false && !rev && !lg.withLeg) {
+      lines.push({ ok: false, text: `Against the ${T(pTf)} ${trend} and its current ${pb.leg}-leg: no leg to ride` });
     } else if (lg.main === false) {
       const lvl = lg.roomLevel;
       const risk = Math.abs(ev.entry - ev.stop);
@@ -64,8 +66,8 @@ export function buildChecklist(ev, ctx) {
       // a reversal belongs at a turn of the parent's swings
       const top = ev.side === 'SELL';
       lines.push(lg.atExtreme
-        ? { ok: true, text: `At the ${top ? 'top' : 'bottom'} of the ${T(pTf)} ${pb.leg}-leg (${T(pTf)} swing ${top ? 'high' : 'low'} area)` }
-        : { ok: null, text: `Mid-leg on the ${T(pTf)}: not at a ${T(pTf)} swing ${top ? 'high' : 'low'}` });
+        ? { ok: true, text: `At a ${T(pTf)} swing turn: ${Math.abs(ext - (top ? pb.lastHigh : pb.lastLow)) <= 0.3 * pb.atr ? `tests the ${T(pTf)} swing ${top ? 'high' : 'low'} ${fmt(top ? pb.lastHigh : pb.lastLow)}` : `end of a ${lg.run.toFixed(1)} ATR ${T(pTf)} ${pb.leg}-leg`}` }
+        : { ok: null, text: `Mid-leg on the ${T(pTf)}: not at a ${T(pTf)} swing ${top ? 'high' : 'low'} (${T(pTf)} leg only ${Number.isFinite(lg.run) ? lg.run.toFixed(1) : '?'} ATR)` });
       const pl = ctx.parentLevels && levelNear(ctx.parentLevels, [ext, ev.liquidity, ev.protected], 0.3);
       const wantRole = top ? 'resistance' : 'support';
       if (pl && (pl.role === wantRole || pl.flipped)) {

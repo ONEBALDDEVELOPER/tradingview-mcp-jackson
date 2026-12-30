@@ -21,7 +21,7 @@ const { runIndication } = await import('./src/strategies/icc-indication.js');
 const { runContinuation } = await import('./src/strategies/icc-continuation.js');
 const { findZones } = await import('./src/zones.js');
 const { dailyLevels } = await import('./src/levels.js');
-const { structureBias, HTF, PARENT } = await import('./src/bias.js');
+const { structureBias, HTF, PARENT, legContext, breakthroughOk } = await import('./src/bias.js');
 const { buildChecklist } = await import('./src/analysis.js');
 const { tfSeconds } = await import('./src/indicators.js');
 const { paramsFor } = await import('./src/params.js');
@@ -62,9 +62,9 @@ const closedBy = (arr, tf, T) => {
 
 // Rules that decide the verdict, grouped so each one's effect can be measured on its own.
 const RULES = [
-  ['Main leg (with parent)', (l) => /^Main leg|^Pullback leg|^New leg|no clear main leg|^Plan void/.test(l.text)],
+  ['Main leg (with parent)', (l) => /^Main leg|^Pullback leg|^New leg|^Against the|no clear main leg|^Plan void/.test(l.text)],
   ['Confirmed by parent', (l) => /^Confirmed|^Early/.test(l.text)],
-  ['At a parent swing turn', (l) => /^At the (top|bottom) of the|^Mid-leg on the/.test(l.text)],
+  ['At a parent swing turn', (l) => /^At a .* swing turn|^Mid-leg on the/.test(l.text)],
   ['At a parent level', (l) => /^Formed at|^Not at a/.test(l.text)],
   ['Higher layers agree', (l) => /agrees \(|structure broken|^1D (mixed|bullish|bearish|unclear)|^4H (mixed|bullish|bearish|unclear)/.test(l.text) && !/leg/.test(l.text)],
   ['Zone at level', (l) => /zone/.test(l.text)],
@@ -137,6 +137,8 @@ for (const inst of instruments) {
         rule['No conflict'] ??= 'pass'; // the checklist only adds a line when there IS a conflict
         all.push({
           inst: inst.name, tf, strat: k, side: open.side, t: open.t, R, exit: e.type, rule,
+          leg: (() => { const pb = htfBias[parentTf]; const ext = k === 'indication' ? (open.side === 'SELL' ? Math.max(open.liquidity, open.protected) : Math.min(open.liquidity, open.protected)) : open.protected;
+            const lg = legContext(pb, open.side, ext); return lg && { main: lg.main, withLeg: lg.withLeg, void: lg.void, turn: lg.atExtreme, ok: breakthroughOk(lg, pb, open) }; })(),
           fails: lines.filter((l) => l.ok === false).length,
           cautions: lines.filter((l) => l.ok === null).length,
         });
