@@ -7,7 +7,7 @@ It never places trades in phase 1.
 OANDA (or Deriv) candles → ICC Reversal + ICC Breakthrough → checklist + chart PNG → Telegram
 ```
 
-- **Instruments:** XAUUSD (OANDA). To add more, put them back in `instruments` in `config.json`; Deriv symbols are supported for markets OANDA does not list
+- **Instruments:** XAUUSD and NAS100 (OANDA). To add more, put them back in `instruments` in `config.json`; Deriv symbols are supported for markets OANDA does not list
 - **Timeframes:** 15m, 1H, 4H. The bot checks 20 seconds after every 15-minute close.
 - **Strategies:** **ICC Reversal** (port of `scripts/icc-indication-level.pine`, key `indication` in `config.json`) and **ICC Breakthrough** (port of `scripts/icc-continuation-level.pine`, key `continuation`), with the settings from your TradingView chart
 - **Nested timeframes:** each timeframe trades inside the one above it (Daily → 4H → 1H → 15m). A reversal should form at a level of the timeframe above and turn back with its trend; a breakthrough should trade in its trend. When the timeframe above closes beyond its protected swing (its LH in a downtrend, its HL in an uptrend), the bot sends a ⛔ *plan void* message

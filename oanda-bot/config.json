@@ -34,6 +34,12 @@
           }
         }
       }
+    },
+    {
+      "name": "NAS100",
+      "feed": "oanda",
+      "oanda": "NAS100_USD",
+      "deriv": "OTC_NDX"
     }
   ],
   "timeframes": [
