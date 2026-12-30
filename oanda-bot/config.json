@@ -34,12 +34,6 @@
           }
         }
       }
-    },
-    {
-      "name": "GBPJPY",
-      "feed": "oanda",
-      "oanda": "GBP_JPY",
-      "deriv": "frxGBPJPY"
     }
   ],
   "timeframes": [
