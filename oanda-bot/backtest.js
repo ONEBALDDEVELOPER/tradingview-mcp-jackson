@@ -46,9 +46,10 @@ const closedBy = (arr, tf, T) => {
 
 // Rules that decide the verdict, grouped so each one's effect can be measured on its own.
 const RULES = [
-  ['Parent trend agrees', (l) => /downtrend|uptrend|Against the|no clear direction|Plan void/.test(l.text)],
+  ['Main leg (with parent)', (l) => /^Main leg|^Pullback leg|no clear main leg|^Plan void/.test(l.text)],
+  ['At a parent swing turn', (l) => /^At the (top|bottom) of the|^Mid-leg on the/.test(l.text)],
   ['At a parent level', (l) => /^Formed at|^Not at a/.test(l.text)],
-  ['Higher layers agree', (l) => /agrees \(|structure broken|(mixed|bullish|bearish|unclear) \(/.test(l.text) && !/downtrend|uptrend|Against/.test(l.text)],
+  ['Higher layers agree', (l) => /agrees \(|structure broken|^1D (mixed|bullish|bearish|unclear)|^4H (mixed|bullish|bearish|unclear)/.test(l.text) && !/leg/.test(l.text)],
   ['Zone at level', (l) => /zone/.test(l.text)],
   ['Path to target clear', (l) => /in the way|between entry and target/.test(l.text)],
   ['Not chasing', (l) => /ATR from the level/.test(l.text)],

@@ -17,7 +17,7 @@ import { runIndication } from './src/strategies/icc-indication.js';
 import { runContinuation } from './src/strategies/icc-continuation.js';
 import { findZones } from './src/zones.js';
 import { dailyLevels, levelsToDraw } from './src/levels.js';
-import { structureBias, HTF, PARENT } from './src/bias.js';
+import { structureBias, HTF, PARENT, legContext } from './src/bias.js';
 import { buildChecklist, renderChecklist } from './src/analysis.js';
 import { renderChart, decimalsFor } from './src/chart.js';
 import { positionSize } from './src/risk.js';
@@ -191,10 +191,12 @@ function passesHtfFilter(state, key, tf, ev, htfBias) {
   const known = state.setups.includes(setupId);
   let pass = known;
   if (!known && START_STAGES.includes(ev.type)) {
-    // the parent timeframe must point the same way and its structure must still hold
-    const want = ev.side === 'BUY' ? 'bullish' : 'bearish';
+    // reversals: only at a turn of the parent's swings; breakthroughs: only on the parent's main leg; never once void
     const pb = htfBias[PARENT[tf]];
-    pass = !cfg.notify.htfFilter?.[tf] || Boolean(pb && pb.bias === want && !pb.broken);
+    const rev = ev.strategy === 'indication';
+    const ext = rev ? (ev.side === 'SELL' ? Math.max(ev.liquidity, ev.protected) : Math.min(ev.liquidity, ev.protected)) : ev.protected;
+    const lg = legContext(pb, ev.side, ext);
+    pass = !cfg.notify.htfFilter?.[tf] || Boolean(lg && !lg.void && (rev ? lg.atExtreme : lg.main === true));
   }
   if (pass && !known) { state.setups.push(setupId); state.setups = state.setups.slice(-500); }
   return pass;
@@ -249,7 +251,7 @@ async function cycle(state, { first = false } = {}) {
         log({ at: new Date().toISOString(), inst: inst.name, tf, ...ev, swings: undefined, wanted });
         if (!wanted || state.sent.includes(id)) continue;
         const htfBias = htfBiasFor(tf, candles);
-        if (!passesHtfFilter(state, key, tf, ev, htfBias)) { console.log(`[filtered] ${id} (parent timeframe disagrees)`); continue; }
+        if (!passesHtfFilter(state, key, tf, ev, htfBias)) { console.log(`[filtered] ${id} (not at a parent swing / not the parent's main leg)`); continue; }
         try {
           const alert = await buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, candles);
           await deliver(alert, `${inst.name}_${tf}_${ev.strategy}_${ev.side}_${ev.type}_${ev.t}`);

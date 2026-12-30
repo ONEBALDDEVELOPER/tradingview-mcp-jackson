@@ -76,7 +76,7 @@
     ],
     "startupSummary": true,
     "htfFilter": {
-      "_comment": "true = only alert setups whose direction matches the parent timeframe (15m: 1H, 1h: 4H, 4h: Daily) while the parent's structure holds. Follow-up stages of an alerted setup are always sent.",
+      "_comment": "true = on that timeframe, only alert reversals that form at a turn of the parent's swings, and breakthroughs on the parent's main leg; nothing once the parent's trend is void. Follow-up stages of an alerted setup are always sent.",
       "15m": true,
       "1h": false,
       "4h": false

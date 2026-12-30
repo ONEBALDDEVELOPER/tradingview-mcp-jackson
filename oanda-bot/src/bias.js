@@ -39,10 +39,36 @@ export function structureBias(bars, L = 5) {
   if (bias === 'bullish') { protectedLevel = l2.w; broken = last < protectedLevel; }
   const A = atrFn(bars, 14);
   const text = `${hh ? 'HH' : 'LH'} + ${hl ? 'HL' : 'LL'}`;
+  // the leg price is in now: up from the last swing low, or down from the last swing high
+  const upLeg = l2.i > h2.i;
+  const from = upLeg ? l2.i : h2.i;
+  let legHigh = -Infinity, legLow = Infinity;
+  for (let k = from; k < bars.length; k++) { legHigh = Math.max(legHigh, bars[k].h); legLow = Math.min(legLow, bars[k].l); }
   return {
     bias, text, protected: protectedLevel, broken, last,
     lastHigh: h2.w, lastLow: l2.w, atr: A[A.length - 1],
+    leg: upLeg ? 'up' : 'down', legHigh, legLow,
     // closing time of the newest bar this read used (so callers can tell when it changes)
     t: bars[bars.length - 1].t,
   };
+}
+
+// Where a setup sits in the parent's swings.
+//   main:      the trade goes with the parent's trend (the bigger leg); false = a pullback leg; null = no clear trend
+//   atExtreme: the setup's swing extreme is at the end of the parent's current leg (a sell at the top of the parent's
+//              up-leg or at its last swing high; a buy at the bottom of its down-leg or at its last swing low)
+//   void:      main-leg trade whose parent trend has broken (a close beyond its protected swing)
+//   roomLevel: on a pullback leg, the parent swing the pullback runs into (its LH when buying a downtrend, its HL when selling an uptrend)
+export function legContext(pb, side, ext, tol = 0.3) {
+  if (!pb || !Number.isFinite(pb.atr)) return null;
+  const want = side === 'BUY' ? 'bullish' : 'bearish';
+  const main = pb.bias === want ? true : pb.bias === 'bullish' || pb.bias === 'bearish' ? false : null;
+  const t = tol * pb.atr;
+  let atExtreme = false;
+  if (Number.isFinite(ext)) {
+    if (side === 'SELL') atExtreme = pb.leg === 'up' ? ext >= pb.legHigh - t : ext >= pb.lastHigh - t;
+    else atExtreme = pb.leg === 'down' ? ext <= pb.legLow + t : ext <= pb.lastLow + t;
+  }
+  const roomLevel = main === false ? (side === 'BUY' ? pb.lastHigh : pb.lastLow) : NaN;
+  return { main, atExtreme, void: main === true && pb.broken, roomLevel };
 }

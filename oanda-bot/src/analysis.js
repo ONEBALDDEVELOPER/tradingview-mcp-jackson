@@ -1,6 +1,7 @@
 // Rule checklist for a signal. Each line is { ok: true | false | null (warning), text }.
 import { zoneFor } from './zones.js';
 import { levelNear, levelInTheWay } from './levels.js';
+import { legContext } from './bias.js';
 
 function nyMinutes(tSec) {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -18,31 +19,42 @@ export function buildChecklist(ev, ctx) {
   const fmt = ctx.fmt;
 
   // 1. The parent timeframe (one above) sets the direction and the level; the ones above it are context.
-  //    Reversal: turns back WITH the parent's trend, at a parent level (the parent's pullback is expected).
-  //    Breakthrough: trades in the parent's trend direction.
-  //    Either: void once the parent closes beyond its protected swing.
+  //    Every parent swing leg (low -> high and high -> low) starts with a reversal on this timeframe, so a reversal
+  //    belongs at a turn of the parent's swings, in either direction. The parent's trend only says which legs are the
+  //    main ones (with the trend) and which are pullbacks (shorter: aim for the parent swing they run into).
+  //    A main-leg trade is void once the parent closes beyond its protected swing.
   const htfs = Object.keys(htfBias);
   const pTf = ctx.parentTf || htfs[0];
   const pb = htfBias[pTf];
   const T = (x) => x.toUpperCase();
   const rev = ev.strategy === 'indication';
   if (pb) {
-    const plan = pb.bias === 'bearish' ? 'downtrend' : pb.bias === 'bullish' ? 'uptrend' : `${pb.bias} structure`;
-    if (pb.broken) {
-      const what = pb.bias === 'bearish' ? `closed above its LH ${fmt(pb.protected)}` : `closed below its HL ${fmt(pb.protected)}`;
-      lines.push({ ok: false, text: `Plan void: ${T(pTf)} ${what}` });
-    } else if (pb.bias === want) {
-      lines.push({ ok: true, text: `${T(pTf)} ${plan} (${pb.text})${rev ? ', reversal turns back with it' : ''}; void beyond ${fmt(pb.protected)}` });
-    } else if (pb.bias === 'bullish' || pb.bias === 'bearish') {
-      lines.push({ ok: false, text: `Against the ${T(pTf)} ${plan} (${pb.text})` });
+    const ext = rev ? (ev.side === 'SELL' ? Math.max(ev.liquidity, ev.protected) : Math.min(ev.liquidity, ev.protected)) : ev.protected;
+    const lg = legContext(pb, ev.side, ext) || { main: null, atExtreme: false, void: false, roomLevel: NaN };
+    const trend = pb.bias === 'bearish' ? 'downtrend' : 'uptrend';
+    // which leg of the parent this trade rides
+    if (lg.void) {
+      lines.push({ ok: false, text: `Plan void: ${T(pTf)} closed ${pb.bias === 'bearish' ? 'above its LH' : 'below its HL'} ${fmt(pb.protected)}` });
+    } else if (lg.main === true) {
+      lines.push({ ok: true, text: `Main leg: with the ${T(pTf)} ${trend} (${pb.text}); void beyond ${fmt(pb.protected)}` });
+    } else if (lg.main === false) {
+      const lvl = lg.roomLevel;
+      const risk = Math.abs(ev.entry - ev.stop);
+      const before = Number.isFinite(ev.target) && Number.isFinite(lvl) && (ev.side === 'BUY' ? lvl < ev.target && lvl > ev.entry : lvl > ev.target && lvl < ev.entry);
+      const where = `${T(pTf)} ${ev.side === 'BUY' ? 'LH' : 'HL'} ${fmt(lvl)}`;
+      if (before && risk > 0) lines.push({ ok: null, text: `Pullback leg against the ${T(pTf)} ${trend}: ${where} at ${(Math.abs(lvl - ev.entry) / risk).toFixed(1)}R, before the target` });
+      else lines.push({ ok: true, text: `Pullback leg against the ${T(pTf)} ${trend}: aim for the ${where}` });
     } else {
-      lines.push({ ok: null, text: `${T(pTf)} structure ${pb.bias} (${pb.text}): no clear direction` });
+      lines.push({ ok: null, text: `${T(pTf)} structure ${pb.bias} (${pb.text}): no clear main leg` });
     }
     if (rev) {
-      // the setup's swing extreme (the failed HH / LL area) should sit on a parent level
-      const ext = ev.side === 'SELL' ? Math.max(ev.liquidity, ev.protected) : Math.min(ev.liquidity, ev.protected);
+      // a reversal belongs at a turn of the parent's swings
+      const top = ev.side === 'SELL';
+      lines.push(lg.atExtreme
+        ? { ok: true, text: `At the ${top ? 'top' : 'bottom'} of the ${T(pTf)} ${pb.leg}-leg (${T(pTf)} swing ${top ? 'high' : 'low'} area)` }
+        : { ok: null, text: `Mid-leg on the ${T(pTf)}: not at a ${T(pTf)} swing ${top ? 'high' : 'low'}` });
       const pl = ctx.parentLevels && levelNear(ctx.parentLevels, [ext, ev.liquidity, ev.protected], 0.3);
-      const wantRole = ev.side === 'SELL' ? 'resistance' : 'support';
+      const wantRole = top ? 'resistance' : 'support';
       if (pl && (pl.role === wantRole || pl.flipped)) {
         lines.push({ ok: true, text: `Formed at ${T(pTf)} ${pl.label.toLowerCase()} ${fmt(pl.price)}${pl.tags.length ? ` (${pl.tags.join(', ')})` : ''}` });
       } else {
