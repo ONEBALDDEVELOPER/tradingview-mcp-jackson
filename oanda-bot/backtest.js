@@ -24,6 +24,7 @@ const { dailyLevels } = await import('./src/levels.js');
 const { structureBias, HTF, PARENT } = await import('./src/bias.js');
 const { buildChecklist } = await import('./src/analysis.js');
 const { tfSeconds } = await import('./src/indicators.js');
+const { paramsFor } = await import('./src/params.js');
 
 const cfg = JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8'));
 const args0 = process.argv.slice(2);
@@ -93,7 +94,7 @@ for (const inst of instruments) {
     const bars = candles[tf];
     const sec = tfSeconds(tf);
     const res = {};
-    for (const [k, s] of Object.entries(STRAT)) res[k] = s.run(bars, tf, cfg.strategies[k]);
+    for (const [k, s] of Object.entries(STRAT)) res[k] = s.run(bars, tf, paramsFor(cfg, k, tf, inst));
     for (const [k, s] of Object.entries(STRAT)) {
       const otherKey = k === 'indication' ? 'continuation' : 'indication';
       let open = null;
@@ -118,11 +119,11 @@ for (const inst of instruments) {
         const daily = dailyLevels(closedBy(candles['1d'], '1d', T));
         const parentTf = PARENT[tf];
         const parentLevels = dailyLevels(closedBy(candles[parentTf], parentTf, T));
-        const oRes = STRAT[otherKey].run(past, tf, cfg.strategies[otherKey]);
+        const oRes = STRAT[otherKey].run(past, tf, paramsFor(cfg, otherKey, tf, inst));
         const oAct = oRes.state.find((x) => x.stage > 0);
         const other = oAct && { ...oAct, strategyName: STRAT[otherKey].name };
         const cl = buildChecklist(open, {
-          tf, inst, htfBias, zones, lastClose: bars[i].c, cfg: cfg.checklist, params: cfg.strategies[k], other,
+          tf, inst, htfBias, zones, lastClose: bars[i].c, cfg: cfg.checklist, params: paramsFor(cfg, k, tf, inst), other,
           fmt: (p) => (Number.isFinite(p) ? p.toFixed(2) : '-'), tfSec: sec, daily, parentTf, parentLevels,
         });
         // the instrument-validation line is about the rule book's scope, not the market: ignore it here

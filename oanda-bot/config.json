@@ -6,7 +6,34 @@
       "feed": "oanda",
       "oanda": "XAU_USD",
       "deriv": "frxXAUUSD",
-      "validated": true
+      "validated": true,
+      "overrides": {
+        "_comment": "Gold only, from the backtests of 2026-12-30 (node backtest.js XAUUSD --bars 5000, node exits.js XAUUSD): the most profitable target and time limit per timeframe. holdBars 0 = hold until stop or target.",
+        "indication": {
+          "rrByTf": {
+            "15m": 8,
+            "1h": 3,
+            "4h": 8
+          },
+          "holdBarsByTf": {
+            "15m": 80,
+            "1h": 0,
+            "4h": 0
+          }
+        },
+        "continuation": {
+          "rrByTf": {
+            "15m": 3,
+            "1h": 3,
+            "4h": 8
+          },
+          "holdBarsByTf": {
+            "15m": 10,
+            "1h": 10,
+            "4h": 0
+          }
+        }
+      }
     },
     {
       "name": "GBPJPY",

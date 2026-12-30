@@ -18,13 +18,14 @@ const { getCandles } = await import('./src/feeds/index.js');
 const { runIndication } = await import('./src/strategies/icc-indication.js');
 const { runContinuation } = await import('./src/strategies/icc-continuation.js');
 const { atr, pivotHigh, pivotLow, swingLenFor } = await import('./src/indicators.js');
+const { paramsFor } = await import('./src/params.js');
 
 const cfg = JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8'));
 const args = process.argv.slice(2);
 const opt = (k, d) => (args.includes(k) ? Number(args[args.indexOf(k) + 1]) : d);
 const SPREAD = opt('--spread', 0.35);
 const NBARS = opt('--bars', 3000);
-const name = args.find((a, i) => !a.startsWith('--') && !['--spread', '--bars'].includes(args[i - 1])) || 'XAUUSD';
+const name = args.find((a, i) => !a.startsWith('--') && !['--spread', '--bars', '--targets', '--tf'].includes(args[i - 1])) || 'XAUUSD';
 const inst = cfg.instruments.find((i) => i.name === name);
 if (!inst) throw new Error(`Unknown instrument ${name}`);
 
@@ -39,7 +40,8 @@ function simulate(bars, A, i0, entry, stop, side, L, method) {
   const risk = e - st0;
   if (!(risk > 0)) return null;
   let sl = st0, trailing = false, half = 0; // half = R banked by the first half (method D)
-  const tgt = method === 'A' ? e + 3 * risk : method === 'B' ? e + 8 * risk : NaN;
+  const fixedR = method === 'A' ? 3 : method === 'B' ? 8 : /^R\d+$/.test(method) ? Number(method.slice(1)) : NaN;
+  const tgt = Number.isFinite(fixedR) ? e + fixedR * risk : NaN;
   for (let k = i0 + 1; k < bars.length; k++) {
     // 1. stop first
     if (Lo(k) <= sl) {
@@ -47,7 +49,7 @@ function simulate(bars, A, i0, entry, stop, side, L, method) {
       return method === 'D' && half ? { R: half + 0.5 * r, k } : { R: method === 'D' ? r : r, k };
     }
     // 2. fixed targets
-    if ((method === 'A' || method === 'B') && H(k) >= tgt) return { R: (tgt - e) / risk, k };
+    if (Number.isFinite(tgt) && H(k) >= tgt) return { R: (tgt - e) / risk, k };
     // 3. breakeven / partial
     if (method === 'C' && !trailing && H(k) >= e + 2 * risk) { sl = Math.max(sl, e); trailing = true; }
     if (method === 'D' && !half && H(k) >= e + 3 * risk) { half = 1.5; sl = Math.max(sl, e); trailing = true; }
@@ -66,17 +68,21 @@ const STRATS = [
   ['ICC Reversal', 'indication', runIndication],
   ['ICC Breakthrough', 'continuation', runContinuation],
 ];
+// --targets 4,5,6 adds fixed targets; --tf 1h limits the timeframes
+const extra = args.includes('--targets') ? args[args.indexOf('--targets') + 1].split(',').map(Number) : [];
 const METHODS = { A: 'Fixed 3R', B: 'Fixed 8R', C: 'BE at 2R, then trail', D: 'Half at 3R, trail rest' };
+for (const r of extra) METHODS['R' + r] = `Fixed ${r}R`;
+const TFS = args.includes('--tf') ? args[args.indexOf('--tf') + 1].split(',') : ['15m', '1h', '4h'];
 const out = [];
 const say = (x = '') => { out.push(x); console.log(x); };
 say(`Exit methods · ${inst.name} · ${NBARS} candles per timeframe · R after ${SPREAD} spread · ${new Date().toISOString().slice(0, 16)} UTC`);
 const totals = {};
-for (const tf of ['15m', '1h', '4h']) {
+for (const tf of TFS) {
   const bars = await getCandles(inst, tf, NBARS);
   const A = atr(bars, 14);
   const d = (t) => new Date(t * 1000).toISOString().slice(0, 10);
   for (const [label, key, run] of STRATS) {
-    const p = cfg.strategies[key];
+    const p = paramsFor(cfg, key, tf, inst);
     const L = swingLenFor(tf, p);
     const entries = run(bars, tf, p).events.filter((e) => e.type === 'entry');
     say();

@@ -16,6 +16,7 @@ import { oandaConfigured, listInstruments } from './src/feeds/oanda.js';
 import { runIndication } from './src/strategies/icc-indication.js';
 import { runContinuation } from './src/strategies/icc-continuation.js';
 import { findZones } from './src/zones.js';
+import { paramsFor } from './src/params.js';
 import { dailyLevels, levelsToDraw } from './src/levels.js';
 import { structureBias, HTF, PARENT, legContext } from './src/bias.js';
 import { buildChecklist, renderChecklist } from './src/analysis.js';
@@ -81,10 +82,10 @@ function saveState(s) {
 const log = (obj) => fs.appendFileSync(LOG_FILE, JSON.stringify(obj) + '\n');
 
 // ---------- analysis of one series ----------
-function analyse(bars, tf) {
+function analyse(bars, tf, inst) {
   return {
-    ind: runIndication(bars, tf, cfg.strategies.indication),
-    cont: runContinuation(bars, tf, cfg.strategies.continuation),
+    ind: runIndication(bars, tf, paramsFor(cfg, 'indication', tf, inst)),
+    cont: runContinuation(bars, tf, paramsFor(cfg, 'continuation', tf, inst)),
     zones: findZones(bars),
   };
 }
@@ -96,7 +97,7 @@ async function buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, candles) {
   const parentTf = PARENT[tf];
   const parentLevels = candles[parentTf] ? dailyLevels(candles[parentTf]) : null;
   const f = (p) => (Number.isFinite(p) ? p.toFixed(decimalsFor(bars[bars.length - 1].c)) : '-');
-  const params = cfg.strategies[ev.strategy];
+  const params = paramsFor(cfg, ev.strategy, tf, inst);
   const otherRes = ev.strategy === 'indication' ? a.cont : a.ind;
   const otherActive = otherRes.state.find((s) => s.stage > 0);
   const other = otherActive && { ...otherActive, strategyName: STRAT_NAME[ev.strategy === 'indication' ? 'continuation' : 'indication'] };
@@ -233,7 +234,7 @@ async function cycle(state, { first = false } = {}) {
       const bars = candles[tf];
       if (!bars || bars.length < 60) continue;
       const key = `${inst.name}|${tf}`;
-      const a = analyse(bars, tf);
+      const a = analyse(bars, tf, inst);
       const lastT = bars[bars.length - 1].t;
       const prev = state.lastBar[key];
       for (const s of [...a.ind.state.map((x) => ({ ...x, strat: 'indication' })), ...a.cont.state.map((x) => ({ ...x, strat: 'continuation' }))]) {
@@ -304,7 +305,7 @@ async function scan() {
     for (const tf of cfg.timeframes) {
       try {
         const bars = await getCandles(inst, tf, cfg.barsToLoad);
-        const a = analyse(bars, tf);
+        const a = analyse(bars, tf, inst);
         const d = decimalsFor(bars[bars.length - 1].c);
         const st = [...a.ind.state.map((s) => ['IND', s]), ...a.cont.state.map((s) => ['CONT', s])]
           .filter(([, s]) => s.stage > 0)
@@ -319,7 +320,7 @@ async function history(name, tf) {
   const inst = cfg.instruments.find((i) => i.name.toLowerCase() === String(name).toLowerCase());
   if (!inst) throw new Error(`Unknown instrument ${name}. Use one of: ${cfg.instruments.map((i) => i.name).join(', ')}`);
   const bars = await getCandles(inst, tf, cfg.barsToLoad);
-  const a = analyse(bars, tf);
+  const a = analyse(bars, tf, inst);
   const d = decimalsFor(bars[bars.length - 1].c);
   const f = (p) => (Number.isFinite(p) ? p.toFixed(d) : '-');
   const evs = [...a.ind.events, ...a.cont.events].sort((x, y) => x.t - y.t);
@@ -351,7 +352,7 @@ async function testTelegram() {
   const inst = cfg.instruments[0];
   const tf = '1h';
   const bars = await getCandles(inst, tf, cfg.barsToLoad);
-  const a = analyse(bars, tf);
+  const a = analyse(bars, tf, inst);
   const evs = [...a.ind.events, ...a.cont.events].filter((e) => cfg.notify.photo.includes(e.type)).sort((x, y) => x.t - y.t);
   const ev = evs[evs.length - 1];
   if (!ev) { await tg.sendMessage('✅ ICC bot connected (no recent setup to draw).'); return; }
