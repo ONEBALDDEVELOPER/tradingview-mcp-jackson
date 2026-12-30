@@ -396,11 +396,13 @@ async function main() {
   const state = loadState();
   const firstEver = Object.keys(state.lastBar).length === 0;
   const summary = await cycle(state, { first: firstEver });
+  // one line per run, so the GitHub log shows the bot really checked the market
+  console.log(`[check] ${new Date().toISOString()} ${cfg.instruments.map((i) => i.name).join(', ')} · ${cfg.timeframes.join('/')} · ${firstEver ? 'first run (history not replayed)' : 'ok'} · ${summary.length} active setup(s)${DRY ? ' · TELEGRAM NOT CONFIGURED' : ''}`);
   // --cron (GitHub Actions, every 15 min): only the very first run sends the startup summary
   if (cfg.notify.startupSummary && (!has('--cron') || firstEver)) {
     const text = `🤖 <b>ICC bot started</b> (phase 1, alerts only)\n${cfg.instruments.length} instruments · ${cfg.timeframes.join(', ')}\n\n<b>Active setups now</b>\n${summary.length ? tg.html(summary.join('\n')) : 'none'}`;
     if (DRY) console.log('\n' + text.replace(/<[^>]+>/g, ''));
-    else await tg.sendMessage(text).catch((e) => console.error('startup message failed:', e.message));
+    else await tg.sendMessage(text).then((m) => console.log(`[startup] sent to Telegram (message ${m?.message_id})`)).catch((e) => console.error('startup message failed:', e.message));
   }
   if (has('--once') || has('--cron')) return;
   const loop = async () => {
