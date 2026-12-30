@@ -18,6 +18,7 @@ import { runContinuation } from './src/strategies/icc-continuation.js';
 import { findZones } from './src/zones.js';
 import { paramsFor } from './src/params.js';
 import { vwapCross } from './src/vwapcross.js';
+import { dailySwing } from './src/dailyswing.js';
 import { dailyLevels, levelsToDraw } from './src/levels.js';
 import { structureBias, HTF, PARENT, legContext } from './src/bias.js';
 import { buildChecklist, renderChecklist } from './src/analysis.js';
@@ -130,6 +131,9 @@ async function buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, candles) {
     } else if (sz?.note) lines.push(`Size: ${tg.html(sz.note)}`);
   }
   const setupStages = ['line', 'warning', 'choch', 'sweep', 'armed', 'entry', 'indication', 'rearmed'];
+  // the daily swing: the frame every lower-timeframe setup sits in
+  const ds = setupStages.includes(ev.type) && candles['1d']?.length ? dailySwing(structureBias(candles['1d']), bars[bars.length - 1].c, f) : null;
+  if (ds) lines.push('', `📅 ${tg.html(ds.text)}`, `<i>${tg.html(ds.lean)}</i>`);
   if (setupStages.includes(ev.type)) lines.push('', `<i>${tg.html(cl.verdict)}</i>`, tg.html(renderChecklist(cl)));
   lines.push('', `Bar close ${utc(ev.t + tfSeconds(tf))}`);
   let png = null;
@@ -273,8 +277,54 @@ async function cycle(state, { first = false } = {}) {
     }
     if (cfg.notify.planVoid !== false && !first) await planVoid(state, inst, candles);
   }
+  if (cfg.notify.dailyBriefing !== false) await dailyBriefing(state, all, summary, first);
   saveState(state);
   return summary;
+}
+
+// Once per market per day, after the daily candle closes: the daily swing, the lean for the lower timeframes,
+// the 4H structure, the nearest daily levels and the setups active now.
+async function dailyBriefing(state, all, summary, first) {
+  state.briefed ??= {};
+  const parts = [];
+  for (const inst of cfg.instruments) {
+    const d = all[inst.name]?.['1d'];
+    if (!d?.length) continue;
+    const lastD = d[d.length - 1].t;
+    if (state.briefed[inst.name] === lastD) continue;
+    const seen = state.briefed[inst.name] !== undefined;
+    state.briefed[inst.name] = lastD;
+    if (first || !seen) continue; // first sight: remember the day, brief from the next close
+    const name = inst.label || inst.name;
+    const px = (all[inst.name]['15m'] || d).at(-1).c;
+    const f = (p) => (Number.isFinite(p) ? p.toFixed(decimalsFor(px)) : '-');
+    const ds = dailySwing(structureBias(d), px, f);
+    if (!ds) continue;
+    const h4 = all[inst.name]['4h']?.length ? structureBias(all[inst.name]['4h']) : null;
+    const h4txt = h4 && h4.bias !== 'unclear'
+      ? `4H: ${h4.bias === 'bearish' ? 'downtrend' : h4.bias === 'bullish' ? 'uptrend' : 'mixed'} (${h4.text}), now in a${h4.leg === 'up' ? 'n up' : ' down'}-leg${Number.isFinite(h4.protected) ? `; ${h4.bias === 'bearish' ? 'ends above' : 'ends below'} ${f(h4.protected)}` : ''}`
+      : null;
+    const lv = dailyLevels(d).levels;
+    const above = lv.filter((l) => l.price > px).sort((a, b) => a.price - b.price)[0];
+    const below = lv.filter((l) => l.price < px).sort((a, b) => b.price - a.price)[0];
+    // by where price is now: a level above is resistance (an old support if price fell through it), and the reverse
+    const tag = (l, up) => `${up ? (l.role === 'support' ? 'resistance, old support' : 'resistance') : (l.role === 'resistance' ? 'support, old resistance' : 'support')}${l.major ? ', major' : ''}`;
+    const lvTxt = [above && `above ${f(above.price)} (${tag(above, true)})`, below && `below ${f(below.price)} (${tag(below, false)})`].filter(Boolean).join(' · ');
+    const muted = (x) => Object.entries(inst.mute || {}).some(([k, tfs]) => Array.isArray(tfs) && tfs.some((t) => x.includes(` ${name} ${t}: ${SHORT[k]} `)));
+    const act = summary.filter((x) => x.includes(` ${name} `) && !muted(x));
+    parts.push([
+      `<b>${tg.html(name)}</b> · daily close ${new Date((lastD + 86400) * 1000).toISOString().slice(0, 10)}`,
+      `📅 ${tg.html(ds.text)}`,
+      `<i>${tg.html(ds.lean)}</i>`,
+      h4txt && tg.html(h4txt),
+      lvTxt && `Nearest daily levels: ${tg.html(lvTxt)}`,
+      `Active setups: ${act.length ? '\n' + tg.html(act.join('\n')) : 'none'}`,
+    ].filter(Boolean).join('\n'));
+  }
+  if (!parts.length) return;
+  const text = `🗓 <b>Daily briefing</b>\n\n${parts.join('\n\n')}`;
+  if (DRY) console.log('\n' + text.replace(/<[^>]+>/g, ''));
+  else await tg.sendMessage(text).then(() => console.log('[briefing] sent')).catch((e) => console.error('briefing failed:', e.message));
 }
 
 // A parent timeframe closing beyond its protected swing ends every plan below it in that direction.

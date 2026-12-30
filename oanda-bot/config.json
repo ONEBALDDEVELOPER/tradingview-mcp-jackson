@@ -131,7 +131,8 @@
       "1h": false,
       "4h": false
     },
-    "planVoid": true
+    "planVoid": true,
+    "dailyBriefing": true
   },
   "strategies": {
     "indication": {
