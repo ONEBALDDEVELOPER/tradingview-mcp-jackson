@@ -37,6 +37,8 @@ export function buildChecklist(ev, ctx) {
       lines.push({ ok: false, text: `Plan void: ${T(pTf)} closed ${pb.bias === 'bearish' ? 'above its LH' : 'below its HL'} ${fmt(pb.protected)}` });
     } else if (lg.main === true) {
       lines.push({ ok: true, text: `Main leg: with the ${T(pTf)} ${trend} (${pb.text}); void beyond ${fmt(pb.protected)}` });
+    } else if (lg.main === false && pb.broken) {
+      lines.push({ ok: true, text: `New leg: the ${T(pTf)} ${trend} has broken in this direction` });
     } else if (lg.main === false) {
       const lvl = lg.roomLevel;
       const risk = Math.abs(ev.entry - ev.stop);
@@ -46,6 +48,17 @@ export function buildChecklist(ev, ctx) {
       else lines.push({ ok: true, text: `Pullback leg against the ${T(pTf)} ${trend}: aim for the ${where}` });
     } else {
       lines.push({ ok: null, text: `${T(pTf)} structure ${pb.bias} (${pb.text}): no clear main leg` });
+    }
+    // Early vs confirmed: the lower timeframe turns first; the parent confirms only when it closes beyond its
+    // protected swing. Until then a move against the parent is early evidence, not a confirmed turn.
+    if (!lg.void) {
+      const up = ev.side === 'BUY';
+      const conf = up ? pb.lastHigh : pb.lastLow;
+      const closeWord = `a ${T(pTf)} close ${up ? 'above its LH' : 'below its HL'} ${fmt(conf)}`;
+      if (lg.main === true) lines.push({ ok: true, text: `Confirmed: the ${T(pTf)} trend already points this way` });
+      else if (lg.main === false && pb.broken) lines.push({ ok: true, text: `Confirmed: ${T(pTf)} closed ${up ? 'above its LH' : 'below its HL'} ${fmt(pb.protected)}, the ${T(pTf)} has turned` });
+      else if (lg.main === false) lines.push({ ok: null, text: `Early: ${T(pTf)} still ${pb.bias}. Confirmation = ${closeWord}` });
+      else lines.push({ ok: null, text: `Early: ${T(pTf)} has no clear trend. Confirmation = ${closeWord}` });
     }
     if (rev) {
       // a reversal belongs at a turn of the parent's swings
