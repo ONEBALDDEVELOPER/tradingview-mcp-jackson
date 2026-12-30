@@ -76,11 +76,12 @@
     ],
     "startupSummary": true,
     "htfFilter": {
-      "_comment": "true = only alert setups whose direction matches every higher timeframe (15m needs 1H+4H, 1h needs 4H, 4h needs Daily). Follow-up stages of an alerted setup are always sent.",
+      "_comment": "true = only alert setups whose direction matches the parent timeframe (15m: 1H, 1h: 4H, 4h: Daily) while the parent's structure holds. Follow-up stages of an alerted setup are always sent.",
       "15m": true,
       "1h": false,
       "4h": false
-    }
+    },
+    "planVoid": true
   },
   "strategies": {
     "indication": {

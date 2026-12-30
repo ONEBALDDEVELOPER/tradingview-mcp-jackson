@@ -17,7 +17,7 @@ import { runIndication } from './src/strategies/icc-indication.js';
 import { runContinuation } from './src/strategies/icc-continuation.js';
 import { findZones } from './src/zones.js';
 import { dailyLevels, levelsToDraw } from './src/levels.js';
-import { structureBias, HTF } from './src/bias.js';
+import { structureBias, HTF, PARENT } from './src/bias.js';
 import { buildChecklist, renderChecklist } from './src/analysis.js';
 import { renderChart, decimalsFor } from './src/chart.js';
 import { positionSize } from './src/risk.js';
@@ -38,7 +38,8 @@ const args = process.argv.slice(2);
 const has = (f) => args.includes(f);
 const DRY = has('--dry-run') || !tg.telegramConfigured();
 
-const STRAT_NAME = { indication: 'ICC Indication (reversal)', continuation: 'ICC Continuation (trend)' };
+const STRAT_NAME = { indication: 'ICC Reversal', continuation: 'ICC Breakthrough' };
+const SHORT = { indication: 'reversal', continuation: 'breakthrough' };
 
 const TEXT = {
   indication: {
@@ -55,7 +56,7 @@ const TEXT = {
     time_exit: () => `Time exit (max bars in trade).`,
   },
   continuation: {
-    line: (e, f) => `Continuation line drawn at ${f(e.level)} (the ${e.side === 'SELL' ? 'swing low under the LH' : 'swing high above the HL'}). Watch for a candle CLOSE ${e.side === 'SELL' ? 'below' : 'above'} it = indication. A wick through it is a sweep, not a break. Invalid on a close ${e.side === 'SELL' ? 'above' : 'below'} ${f(e.protected)}.`,
+    line: (e, f) => `Breakthrough line drawn at ${f(e.level)} (the ${e.side === 'SELL' ? 'swing low under the LH' : 'swing high above the HL'}). Watch for a candle CLOSE ${e.side === 'SELL' ? 'below' : 'above'} it = indication. A wick through it is a sweep, not a break. Invalid on a close ${e.side === 'SELL' ? 'above' : 'below'} ${f(e.protected)}.`,
     indication: (e, f) => `Indication. Closed ${e.side === 'BUY' ? 'above' : 'below'} the swing = new ${e.side === 'BUY' ? 'HH' : 'LL'} at ${f(e.level)}. Invalid on a close ${e.side === 'BUY' ? 'below' : 'above'} ${f(e.protected)}.`,
     armed: (e, f) => `ARMED. Price is correcting toward the line ${f(e.level)}.`,
     entry: (e, f) => `ENTRY at ${f(e.entry)}.`,
@@ -90,15 +91,17 @@ function analyse(bars, tf) {
 
 const utc = (t) => new Date(t * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 
-async function buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, dailyBars) {
-  const daily = dailyLevels(dailyBars);
+async function buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, candles) {
+  const daily = dailyLevels(candles['1d']);
+  const parentTf = PARENT[tf];
+  const parentLevels = candles[parentTf] ? dailyLevels(candles[parentTf]) : null;
   const f = (p) => (Number.isFinite(p) ? p.toFixed(decimalsFor(bars[bars.length - 1].c)) : '-');
   const params = cfg.strategies[ev.strategy];
   const otherRes = ev.strategy === 'indication' ? a.cont : a.ind;
   const otherActive = otherRes.state.find((s) => s.stage > 0);
   const other = otherActive && { ...otherActive, strategyName: STRAT_NAME[ev.strategy === 'indication' ? 'continuation' : 'indication'] };
   const cl = buildChecklist(ev, {
-    tf, inst, htfBias, zones: a.zones, lastClose: bars[ev.bar].c, cfg: cfg.checklist, params, other, fmt: f, tfSec: tfSeconds(tf), daily,
+    tf, inst, htfBias, zones: a.zones, lastClose: bars[ev.bar].c, cfg: cfg.checklist, params, other, fmt: f, tfSec: tfSeconds(tf), daily, parentTf, parentLevels,
   });
 
   const name = inst.label || inst.name;
@@ -188,8 +191,10 @@ function passesHtfFilter(state, key, tf, ev, htfBias) {
   const known = state.setups.includes(setupId);
   let pass = known;
   if (!known && START_STAGES.includes(ev.type)) {
+    // the parent timeframe must point the same way and its structure must still hold
     const want = ev.side === 'BUY' ? 'bullish' : 'bearish';
-    pass = !cfg.notify.htfFilter?.[tf] || Object.values(htfBias).every((b) => b.bias === want);
+    const pb = htfBias[PARENT[tf]];
+    pass = !cfg.notify.htfFilter?.[tf] || Boolean(pb && pb.bias === want && !pb.broken);
   }
   if (pass && !known) { state.setups.push(setupId); state.setups = state.setups.slice(-500); }
   return pass;
@@ -230,7 +235,7 @@ async function cycle(state, { first = false } = {}) {
       const lastT = bars[bars.length - 1].t;
       const prev = state.lastBar[key];
       for (const s of [...a.ind.state.map((x) => ({ ...x, strat: 'indication' })), ...a.cont.state.map((x) => ({ ...x, strat: 'continuation' }))]) {
-        if (s.stage > 0) summary.push(`${s.side === 'BUY' ? '🟢' : '🔴'} ${inst.label || inst.name} ${tf}: ${s.strat} ${s.side} ${s.stageName} @ ${s.level.toFixed(decimalsFor(bars[bars.length - 1].c))}`);
+        if (s.stage > 0) summary.push(`${s.side === 'BUY' ? '🟢' : '🔴'} ${inst.label || inst.name} ${tf}: ${SHORT[s.strat]} ${s.side} ${s.stageName} @ ${s.level.toFixed(decimalsFor(bars[bars.length - 1].c))}`);
       }
       if (prev === undefined || first) {
         state.lastBar[key] = prev ?? lastT; // first sight of this series: don't replay history
@@ -244,9 +249,9 @@ async function cycle(state, { first = false } = {}) {
         log({ at: new Date().toISOString(), inst: inst.name, tf, ...ev, swings: undefined, wanted });
         if (!wanted || state.sent.includes(id)) continue;
         const htfBias = htfBiasFor(tf, candles);
-        if (!passesHtfFilter(state, key, tf, ev, htfBias)) { console.log(`[filtered] ${id} (higher timeframes disagree)`); continue; }
+        if (!passesHtfFilter(state, key, tf, ev, htfBias)) { console.log(`[filtered] ${id} (parent timeframe disagrees)`); continue; }
         try {
-          const alert = await buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, candles['1d']);
+          const alert = await buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, candles);
           await deliver(alert, `${inst.name}_${tf}_${ev.strategy}_${ev.side}_${ev.type}_${ev.t}`);
           state.sent.push(id);
           console.log(`[sent] ${id}`);
@@ -257,9 +262,38 @@ async function cycle(state, { first = false } = {}) {
       }
       if (ok) state.lastBar[key] = lastT;
     }
+    if (cfg.notify.planVoid !== false && !first) await planVoid(state, inst, candles);
   }
   saveState(state);
   return summary;
+}
+
+// A parent timeframe closing beyond its protected swing ends every plan below it in that direction.
+async function planVoid(state, inst, candles) {
+  for (const p of [...new Set(cfg.timeframes.map((t) => PARENT[t]).filter(Boolean))]) {
+    const bars = candles[p];
+    if (!bars || bars.length < 60) continue;
+    const b = structureBias(bars);
+    if (!b.broken) continue;
+    const prevClose = bars[bars.length - 2].c;
+    const brokeNow = b.bias === 'bearish' ? prevClose <= b.protected : prevClose >= b.protected;
+    const id = `${inst.name}|${p}|void|${b.t}`;
+    if (!brokeNow || state.sent.includes(id)) continue;
+    const kids = cfg.timeframes.filter((t) => PARENT[t] === p).map((t) => t.toUpperCase()).join(' / ');
+    const f = (x) => x.toFixed(decimalsFor(bars[bars.length - 1].c));
+    const dn = b.bias === 'bearish';
+    const msg = [
+      `⛔ <b>${tg.html(inst.label || inst.name)} ${p.toUpperCase()}: plan void</b>`,
+      `${p.toUpperCase()} closed ${dn ? 'above its LH' : 'below its HL'} <b>${f(b.protected)}</b> (close ${f(b.last)}). The ${p.toUpperCase()} ${dn ? 'downtrend' : 'uptrend'} is broken.`,
+      `${kids} ${dn ? 'sell' : 'buy'} setups no longer have the ${p.toUpperCase()} behind them. Wait for new ${p.toUpperCase()} structure.`,
+      '', `Bar close ${utc(b.t + tfSeconds(p))}`,
+    ].join('\n');
+    if (DRY) console.log(`[dry-run] ${msg.replace(/<[^>]+>/g, '')}`);
+    else await tg.sendMessage(msg);
+    state.sent.push(id);
+    log({ at: new Date().toISOString(), inst: inst.name, tf: p, type: 'plan_void', side: dn ? 'SELL' : 'BUY', level: b.protected, t: b.t });
+    console.log(`[sent] ${id}`);
+  }
 }
 
 // ---------- CLI modes ----------
@@ -295,7 +329,7 @@ async function history(name, tf) {
     const last = [...evs].reverse().find((e) => cfg.notify.photo.includes(e.type));
     if (last) {
       const candles = await fetchAll(inst, [...new Set([tf, ...(HTF[tf] || []), '1d'])]);
-      const alert = await buildAlert(inst, tf, bars, last, a, htfBiasFor(tf, candles), NaN, candles['1d']);
+      const alert = await buildAlert(inst, tf, bars, last, a, htfBiasFor(tf, candles), NaN, candles);
       const p = path.join(CHART_DIR, `history_${inst.name}_${tf}.png`);
       fs.writeFileSync(p, alert.png);
       console.log('\n' + alert.caption.replace(/<[^>]+>/g, ''));
@@ -320,7 +354,7 @@ async function testTelegram() {
   const ev = evs[evs.length - 1];
   if (!ev) { await tg.sendMessage('✅ ICC bot connected (no recent setup to draw).'); return; }
   const candles = await fetchAll(inst, [...new Set([tf, ...(HTF[tf] || []), '1d'])]);
-  const alert = await buildAlert(inst, tf, bars, ev, a, htfBiasFor(tf, candles), NaN, candles['1d']);
+  const alert = await buildAlert(inst, tf, bars, ev, a, htfBiasFor(tf, candles), NaN, candles);
   await tg.sendPhoto(alert.png, '🧪 <b>TEST</b> (latest historical signal)\n' + alert.caption);
   console.log('Sent a test alert to Telegram.');
 }

@@ -17,12 +17,44 @@ export function buildChecklist(ev, ctx) {
   const a = ev.atr;
   const fmt = ctx.fmt;
 
-  // 1. Higher-timeframe alignment
-  for (const [htf, b] of Object.entries(htfBias)) {
-    const ok = b.bias === want ? true : b.bias === 'bullish' || b.bias === 'bearish' ? false : null;
-    lines.push({ ok, text: `${htf.toUpperCase()} structure ${b.bias} (${b.text})` });
+  // 1. The parent timeframe (one above) sets the direction and the level; the ones above it are context.
+  //    Reversal: turns back WITH the parent's trend, at a parent level (the parent's pullback is expected).
+  //    Breakthrough: trades in the parent's trend direction.
+  //    Either: void once the parent closes beyond its protected swing.
+  const htfs = Object.keys(htfBias);
+  const pTf = ctx.parentTf || htfs[0];
+  const pb = htfBias[pTf];
+  const T = (x) => x.toUpperCase();
+  const rev = ev.strategy === 'indication';
+  if (pb) {
+    const plan = pb.bias === 'bearish' ? 'downtrend' : pb.bias === 'bullish' ? 'uptrend' : `${pb.bias} structure`;
+    if (pb.broken) {
+      const what = pb.bias === 'bearish' ? `closed above its LH ${fmt(pb.protected)}` : `closed below its HL ${fmt(pb.protected)}`;
+      lines.push({ ok: false, text: `Plan void: ${T(pTf)} ${what}` });
+    } else if (pb.bias === want) {
+      lines.push({ ok: true, text: `${T(pTf)} ${plan} (${pb.text})${rev ? ', reversal turns back with it' : ''}; void beyond ${fmt(pb.protected)}` });
+    } else if (pb.bias === 'bullish' || pb.bias === 'bearish') {
+      lines.push({ ok: false, text: `Against the ${T(pTf)} ${plan} (${pb.text})` });
+    } else {
+      lines.push({ ok: null, text: `${T(pTf)} structure ${pb.bias} (${pb.text}): no clear direction` });
+    }
+    if (rev) {
+      // the setup's swing extreme (the failed HH / LL area) should sit on a parent level
+      const ext = ev.side === 'SELL' ? Math.max(ev.liquidity, ev.protected) : Math.min(ev.liquidity, ev.protected);
+      const pl = ctx.parentLevels && levelNear(ctx.parentLevels, [ext, ev.liquidity, ev.protected], 0.3);
+      const wantRole = ev.side === 'SELL' ? 'resistance' : 'support';
+      if (pl && (pl.role === wantRole || pl.flipped)) {
+        lines.push({ ok: true, text: `Formed at ${T(pTf)} ${pl.label.toLowerCase()} ${fmt(pl.price)}${pl.tags.length ? ` (${pl.tags.join(', ')})` : ''}` });
+      } else {
+        lines.push({ ok: null, text: `Not at a ${T(pTf)} ${wantRole} level` });
+      }
+    }
   }
-  if (tf === '15m') lines.push({ ok: null, text: '15m refines only: trade it only if 1H and 4H agree' });
+  for (const h of htfs.filter((x) => x !== pTf)) {
+    const b = htfBias[h];
+    if (b.bias === want && !b.broken) lines.push({ ok: true, text: `${T(h)} agrees (${b.text})` });
+    else lines.push({ ok: null, text: `${T(h)} ${b.broken ? 'structure broken' : b.bias} (${b.text})` });
+  }
 
   // 2. Trigger confirmed on a candle close
   if (ev.strategy === 'indication') {
@@ -43,20 +75,9 @@ export function buildChecklist(ev, ctx) {
     ? { ok: z.grade === 'C' ? null : true, text: `In ${z.grade}-grade ${z.kind} zone ${fmt(z.lo)}-${fmt(z.hi)} (${z.pattern}, ${z.ratio}x, ${z.status})` }
     : { ok: null, text: `No fresh ${ev.side === 'BUY' ? 'demand' : 'supply'} zone at the level` });
 
-  // 3b. Daily S/R behind the swing that makes the setup, and daily S/R in the way of the target
+  // 3b. Daily S/R in the way of the target
   const dl = ctx.daily;
   if (dl && dl.levels.length) {
-    const key = ev.strategy === 'indication' ? [ev.liquidity, ev.protected, ev.level] : [ev.protected, ev.level];
-    const lv = levelNear(dl, key, 0.3);
-    const wantRole = ev.side === 'SELL' ? 'resistance' : 'support';
-    if (lv) {
-      const desc = `daily ${lv.label.toLowerCase()} ${fmt(lv.price)}${lv.tags.length ? ` (${lv.tags.join(', ')})` : ''}`;
-      lines.push(lv.role === wantRole || lv.flipped
-        ? { ok: true, text: `Swing formed at ${desc}` }
-        : { ok: null, text: `Near ${desc}, but on the wrong side for a ${ev.side.toLowerCase()}` });
-    } else {
-      lines.push({ ok: null, text: 'No daily S/R behind this swing' });
-    }
     if (Number.isFinite(ev.entry) && Number.isFinite(ev.stop) && Number.isFinite(ev.target) && !['warning', 'line'].includes(ev.type)) {
       const block = levelInTheWay(dl, ev.side, ev.entry, ev.target);
       const risk = Math.abs(ev.entry - ev.stop);

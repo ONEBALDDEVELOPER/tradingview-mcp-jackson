@@ -4,12 +4,13 @@ Pulls candles, runs your two ICC models, and sends each stage to Telegram with a
 It never places trades in phase 1.
 
 ```
-OANDA (or Deriv) candles → ICC Indication + ICC Continuation → checklist + chart PNG → Telegram
+OANDA (or Deriv) candles → ICC Reversal + ICC Breakthrough → checklist + chart PNG → Telegram
 ```
 
 - **Instruments:** XAUUSD and GBPJPY (OANDA). To add more, put them back in `instruments` in `config.json`; Deriv symbols are supported for markets OANDA does not list
 - **Timeframes:** 15m, 1H, 4H. The bot checks 20 seconds after every 15-minute close.
-- **Strategies:** ports of `scripts/icc-indication-level.pine` and `scripts/icc-continuation-level.pine` with their default inputs (`config.json → strategies`)
+- **Strategies:** **ICC Reversal** (port of `scripts/icc-indication-level.pine`, key `indication` in `config.json`) and **ICC Breakthrough** (port of `scripts/icc-continuation-level.pine`, key `continuation`), with the settings from your TradingView chart
+- **Nested timeframes:** each timeframe trades inside the one above it (Daily → 4H → 1H → 15m). A reversal should form at a level of the timeframe above and turn back with its trend; a breakthrough should trade in its trend. When the timeframe above closes beyond its protected swing (its LH in a downtrend, its HL in an uptrend), the bot sends a ⛔ *plan void* message
 
 ## Setup
 
@@ -43,7 +44,7 @@ The first run only records where each chart is, so it doesn't flood you with old
 
 Settings live in `config.json → notify`:
 - `send`: which stages alert you (default: warning, line, choch, armed, entry, indication, rearmed, invalidated, stop, target)
-- `photo`: which of those come with a chart image (warning, line, choch, armed, entry, indication). `warning` = reversal heads-up (failed HH/LL, level known), `line` = continuation heads-up (line exists, not broken yet)
+- `photo`: which of those come with a chart image (warning, line, choch, armed, entry, indication). `warning` = reversal heads-up (failed HH/LL, level known), `line` = breakthrough heads-up (line exists, not broken yet)
 - `htfFilter`: when on (the default for 15m), a 15m setup is only sent if the 1H and 4H structure agree with its direction (your "15m only refines" rule). Once a setup has been sent, its follow-ups (stop/target/invalidated) are always sent.
 
 Each setup alert includes entry, SL, TP, a position size for your risk % (from your OANDA balance, or `config.json → risk` without one), and the checklist:
@@ -78,4 +79,4 @@ Run the bot in one place only (server *or* Mac), or every alert arrives twice. I
 - Pivot ties: when two bars are equal, the older one counts as the swing. This is the common reading of `ta.pivothigh`, but it needs confirming against the chart.
 - Warm-up: the bot replays the last 500 bars, while TradingView uses the full history. Long-lived setups older than about 80 bars can differ.
 - OANDA candles are mid prices, aligned to 17:00 New York, the same as TradingView's OANDA feed.
-- Continuation entry defaults to **"On the break"**, as your Pine indicator does. Set `"entryMode": "On the retest of the line"` to wait for the retest instead.
+- Breakthrough entry defaults to **"On the break"**, as your Pine indicator does. Set `"entryMode": "On the retest of the line"` to wait for the retest instead.

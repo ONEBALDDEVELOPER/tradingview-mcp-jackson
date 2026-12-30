@@ -46,7 +46,7 @@ export function renderChart({ bars, ev, zones = [], daily = [], title, subtitle,
     if (Number.isFinite(price)) levels.push({ key, price, color, dash, label, fromIdx });
   };
   const dirCol = ev.side === 'BUY' ? C.up : C.down;
-  add('level', ev.level, dirCol, '8 5', ev.strategy === 'indication' ? 'Indication level' : 'Continuation line', ev.idx?.level);
+  add('level', ev.level, dirCol, '8 5', ev.strategy === 'indication' ? 'Indication level' : 'Breakthrough line', ev.idx?.level);
   add('prot', ev.protected, C.prot, '2 4', ev.side === 'SELL' ? 'Invalid above' : 'Invalid below', ev.idx?.protected);
   if (ev.strategy === 'indication') add('liq', ev.liquidity, C.liq, '2 4', 'Liquidity', ev.idx?.liquidity);
   if (ev.type === 'line') add('stop', ev.stop, C.stop, '6 4', 'Planned stop', ev.idx?.protected);

@@ -2,7 +2,7 @@
   "name": "icc-signal-bot",
   "version": "0.1.0",
   "private": true,
-  "description": "ICC signal bot: OANDA/Deriv candles -> ICC Indication + Continuation -> Telegram alerts with chart images",
+  "description": "ICC signal bot: OANDA/Deriv candles -> ICC Reversal + ICC Breakthrough -> Telegram alerts with chart images",
   "type": "module",
   "scripts": {
     "start": "node run.js",
@@ -10,7 +10,8 @@
     "scan": "node run.js --scan",
     "history": "node run.js --history",
     "test-telegram": "node run.js --test-telegram",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "backtest": "node backtest.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
