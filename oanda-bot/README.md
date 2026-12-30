@@ -75,6 +75,24 @@ Any small Linux server works (Ubuntu 22.04/24.04 with 1 GB RAM is plenty), for e
 
 Run the bot in one place only (server *or* Mac), or every alert arrives twice. If an instrument gets no data for an hour, the bot sends a ⚠️ Telegram message, and a ✅ message when the data comes back.
 
+## Free 15-minute timer (cron-job.org)
+
+GitHub's own schedule can be slow to start, or never start, on some accounts. cron-job.org (free) can press the
+workflow's "Run workflow" button every 15 minutes instead. Running twice is harmless: the bot never sends the
+same alert twice.
+
+1. GitHub token (only you see it, never paste it in a chat): GitHub, Settings, Developer settings, Personal access
+   tokens, **Fine-grained tokens**, Generate new token. Repository access: **Only select repositories**,
+   `icc-signal-bot`. Permissions, Repository: **Actions: Read and write** (nothing else). Copy the token.
+2. cron-job.org: sign up, **Create cronjob**.
+   - URL: `https://api.github.com/repos/ONEBALDDEVELOPER/icc-signal-bot/actions/workflows/icc-bot.yml/dispatches`
+   - Schedule: Custom, minutes `2,17,32,47`, every hour, every day
+   - Advanced: method **POST**; body `{"ref":"main"}`; headers
+     `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`,
+     `X-GitHub-Api-Version: 2022-11-28`, `Content-Type: application/json`, `User-Agent: icc-signal-bot`
+   - Save, then **Test run**: GitHub answers `204 No Content` and a new run appears under Actions.
+3. When the token expires, generate a new one and paste it into the cronjob's Authorization header.
+
 ## Known differences from TradingView (check these in phase 2)
 - Pivot ties: when two bars are equal, the older one counts as the swing. This is the common reading of `ta.pivothigh`, but it needs confirming against the chart.
 - Warm-up: the bot replays the last 500 bars, while TradingView uses the full history. Long-lived setups older than about 80 bars can differ.
