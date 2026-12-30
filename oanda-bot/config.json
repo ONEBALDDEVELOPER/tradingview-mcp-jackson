@@ -46,6 +46,23 @@
           "15m"
         ]
       }
+    },
+    {
+      "name": "US30",
+      "feed": "oanda",
+      "oanda": "US30_USD",
+      "deriv": "OTC_DJI",
+      "mute": {
+        "_comment": "1H only: 15m and 4H lost in the backtest of 2026-12-30 (1H reversal +9.5R, breakthrough +13.4R).",
+        "indication": [
+          "15m",
+          "4h"
+        ],
+        "continuation": [
+          "15m",
+          "4h"
+        ]
+      }
     }
   ],
   "timeframes": [
