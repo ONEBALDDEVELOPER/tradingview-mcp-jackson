@@ -1,0 +1,376 @@
+#!/usr/bin/env node
+// ICC signal bot, phase 1: alerts only.
+//   node run.js                 run forever, checking after every 15-minute candle close
+//   node run.js --once          one check, then exit
+//   node run.js --cron          one check for a scheduler (GitHub Actions): no repeated startup message
+//   node run.js --dry-run       print alerts and save charts to data/charts/ instead of sending
+//   node run.js --scan          print the current stage of every instrument/timeframe
+//   node run.js --history XAUUSD 1h [--chart]   list every signal in the loaded bars (for checking against TradingView)
+//   node run.js --test-telegram send a sample chart to Telegram (or list chat ids if TELEGRAM_CHAT_ID is missing)
+import dotenv from 'dotenv';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { getCandles, feedFor } from './src/feeds/index.js';
+import { oandaConfigured, listInstruments } from './src/feeds/oanda.js';
+import { runIndication } from './src/strategies/icc-indication.js';
+import { runContinuation } from './src/strategies/icc-continuation.js';
+import { findZones } from './src/zones.js';
+import { dailyLevels, levelsToDraw } from './src/levels.js';
+import { structureBias, HTF } from './src/bias.js';
+import { buildChecklist, renderChecklist } from './src/analysis.js';
+import { renderChart, decimalsFor } from './src/chart.js';
+import { positionSize } from './src/risk.js';
+import { tfSeconds } from './src/indicators.js';
+import * as tg from './src/telegram.js';
+import { writeCommentary, commentaryEnabled } from './src/commentary.js';
+
+const DIR = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.join(DIR, '.env'), quiet: true });
+const cfg = JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8'));
+const DATA = path.join(DIR, 'data');
+const STATE_FILE = path.join(DATA, 'state.json');
+const LOG_FILE = path.join(DATA, 'signals.jsonl');
+const CHART_DIR = path.join(DATA, 'charts');
+fs.mkdirSync(CHART_DIR, { recursive: true });
+
+const args = process.argv.slice(2);
+const has = (f) => args.includes(f);
+const DRY = has('--dry-run') || !tg.telegramConfigured();
+
+const STRAT_NAME = { indication: 'ICC Indication (reversal)', continuation: 'ICC Continuation (trend)' };
+
+const TEXT = {
+  indication: {
+    warning: (e, f) => `Failed ${e.side === 'SELL' ? 'HH' : 'LL'} (warning only). Watch the indication level ${f(e.level)}: a candle CLOSE ${e.side === 'SELL' ? 'below' : 'above'} it = CHoCH.`,
+    choch: (e, f) => `CHoCH. Closed ${e.side === 'SELL' ? 'below' : 'above'} ${f(e.level)}. Wait for the correction to sweep ${f(e.liquidity)} and come back to the level.`,
+    sweep: (e, f) => `Liquidity at ${f(e.liquidity)} swept. Watch for price back at the indication level ${f(e.level)}.`,
+    armed: (e, f) => `ARMED${e.swept ? '' : ' (no sweep yet)'}. ${e.side === 'SELL' ? 'Sell' : 'Buy'} stop at ${f(e.level)}; entry needs a candle CLOSE through it.`,
+    entry: (e, f) => `ENTRY${e.swept ? '' : ' (no sweep)'}. Price closed through the indication level ${f(e.level)}.`,
+    invalidated: (e, f) => `INVALIDATED. Closed ${e.side === 'SELL' ? 'above' : 'below'} the protected level ${f(e.protected)}.`,
+    expired: () => `EXPIRED. Too many bars since the CHoCH.`,
+    stop: (e, f) => `STOP hit at ${f(e.stop)}.`,
+    rearmed: (e, f) => `Structure intact (no close beyond ${f(e.protected)}): setup RE-ARMED, waiting for price back at ${f(e.level)}.`,
+    target: (e, f) => `TARGET hit at ${f(e.target)}.`,
+    time_exit: () => `Time exit (max bars in trade).`,
+  },
+  continuation: {
+    line: (e, f) => `Continuation line drawn at ${f(e.level)} (the ${e.side === 'SELL' ? 'swing low under the LH' : 'swing high above the HL'}). Watch for a candle CLOSE ${e.side === 'SELL' ? 'below' : 'above'} it = indication. A wick through it is a sweep, not a break. Invalid on a close ${e.side === 'SELL' ? 'above' : 'below'} ${f(e.protected)}.`,
+    indication: (e, f) => `Indication. Closed ${e.side === 'BUY' ? 'above' : 'below'} the swing = new ${e.side === 'BUY' ? 'HH' : 'LL'} at ${f(e.level)}. Invalid on a close ${e.side === 'BUY' ? 'below' : 'above'} ${f(e.protected)}.`,
+    armed: (e, f) => `ARMED. Price is correcting toward the line ${f(e.level)}.`,
+    entry: (e, f) => `ENTRY at ${f(e.entry)}.`,
+    invalidated: (e, f) => `INVALIDATED. Closed ${e.side === 'BUY' ? 'below' : 'above'} the protected level ${f(e.protected)}.`,
+    expired: () => `EXPIRED. Too many bars since the break.`,
+    stop: (e, f) => `STOP hit at ${f(e.stop)}.`,
+    target: (e, f) => `TARGET hit at ${f(e.target)}.`,
+    time_exit: () => `Time exit (max bars in trade).`,
+    skipped: () => `Skipped: stop distance outside the min/max risk.`,
+    replaced: () => `Replaced by a fresher break.`,
+  },
+};
+
+// ---------- state ----------
+function loadState() {
+  try { return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch { return { lastBar: {}, sent: [] }; }
+}
+function saveState(s) {
+  s.sent = s.sent.slice(-3000);
+  fs.writeFileSync(STATE_FILE, JSON.stringify(s, null, 1));
+}
+const log = (obj) => fs.appendFileSync(LOG_FILE, JSON.stringify(obj) + '\n');
+
+// ---------- analysis of one series ----------
+function analyse(bars, tf) {
+  return {
+    ind: runIndication(bars, tf, cfg.strategies.indication),
+    cont: runContinuation(bars, tf, cfg.strategies.continuation),
+    zones: findZones(bars),
+  };
+}
+
+const utc = (t) => new Date(t * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+
+async function buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, dailyBars) {
+  const daily = dailyLevels(dailyBars);
+  const f = (p) => (Number.isFinite(p) ? p.toFixed(decimalsFor(bars[bars.length - 1].c)) : '-');
+  const params = cfg.strategies[ev.strategy];
+  const otherRes = ev.strategy === 'indication' ? a.cont : a.ind;
+  const otherActive = otherRes.state.find((s) => s.stage > 0);
+  const other = otherActive && { ...otherActive, strategyName: STRAT_NAME[ev.strategy === 'indication' ? 'continuation' : 'indication'] };
+  const cl = buildChecklist(ev, {
+    tf, inst, htfBias, zones: a.zones, lastClose: bars[ev.bar].c, cfg: cfg.checklist, params, other, fmt: f, tfSec: tfSeconds(tf), daily,
+  });
+
+  const name = inst.label || inst.name;
+  const dot = ev.side === 'BUY' ? '🟢' : '🔴';
+  const stage = (TEXT[ev.strategy][ev.type] || (() => ev.type))(ev, f);
+  const lines = [
+    `${dot} <b>${ev.side} · ${tg.html(name)} ${tf.toUpperCase()}</b> · ${STRAT_NAME[ev.strategy]}`,
+    tg.html(stage),
+  ];
+  if (ev.type === 'warning') {
+    lines.push(`Level <b>${f(ev.level)}</b> · liquidity ${f(ev.liquidity)} · invalid ${ev.side === 'SELL' ? 'above' : 'below'} <b>${f(ev.protected)}</b> · now ${f(bars[bars.length - 1].c)}`);
+  }
+  if (ev.type === 'line' && Number.isFinite(ev.stop)) {
+    lines.push(`Line <b>${f(ev.level)}</b> · planned SL <b>${f(ev.stop)}</b> (beyond the protected ${ev.side === 'SELL' ? 'LH' : 'HL'}) · now ${f(bars[bars.length - 1].c)}`);
+  }
+  const tradeStages = ['armed', 'entry', 'choch', 'indication', 'rearmed'];
+  if (tradeStages.includes(ev.type) && Number.isFinite(ev.stop) && Number.isFinite(ev.target)) {
+    lines.push(`Entry <b>${f(ev.entry)}</b> · SL <b>${f(ev.stop)}</b> · TP <b>${f(ev.target)}</b> (${params.rr}R)${ev.type === 'choch' ? ' (planned)' : ''}`);
+    const sz = await positionSize(inst, feedFor(inst), ev.entry, ev.stop, cfg, usdJpy);
+    if (sz && Number.isFinite(sz.units)) {
+      const lots = sz.lots != null ? `${sz.lots.toFixed(2)} lots (${Math.round(sz.units)} units)` : `${sz.units.toFixed(2)} units`;
+      lines.push(`Size: ${lots} · risk ${sz.riskAmt.toFixed(0)} ${sz.currency} (${cfg.risk.riskPercent}%${sz.source === 'config' ? ', config balance' : ''})`);
+    } else if (sz?.note) lines.push(`Size: ${tg.html(sz.note)}`);
+  }
+  const setupStages = ['line', 'warning', 'choch', 'sweep', 'armed', 'entry', 'indication', 'rearmed'];
+  if (setupStages.includes(ev.type)) lines.push('', `<i>${tg.html(cl.verdict)}</i>`, tg.html(renderChecklist(cl)));
+  lines.push('', `Bar close ${utc(ev.t + tfSeconds(tf))}`);
+  let png = null;
+  if (cfg.notify.photo.includes(ev.type)) {
+    png = renderChart({
+      bars, ev, zones: a.zones, daily: levelsToDraw(daily),
+      title: `${name} · ${tf.toUpperCase()} · ${ev.side} ${ev.type.toUpperCase()}`,
+      subtitle: `${STRAT_NAME[ev.strategy]} · ${feedFor(inst).feed.toUpperCase()} ${feedFor(inst).symbol} · ${utc(ev.t)}`,
+    }).png;
+  }
+
+  if (png && commentaryEnabled(cfg) && cfg.commentary?.stages?.includes(ev.type)) {
+    const facts = {
+      instrument: name, timeframe: tf, strategy: STRAT_NAME[ev.strategy], side: ev.side, stage: ev.type,
+      stageText: stage, barCloseUtc: utc(ev.t + tfSeconds(tf)), lastClose: f(bars[bars.length - 1].c),
+      level: f(ev.level), protectedLevel: f(ev.protected), liquidity: ev.liquidity != null ? f(ev.liquidity) : undefined,
+      liquiditySwept: ev.swept, entry: f(ev.entry), stop: f(ev.stop), target: f(ev.target), rr: params.rr,
+      atr: f(ev.atr), higherTimeframes: htfBias, zone: cl.zone || 'none at the level',
+      checklistVerdict: cl.verdict, checklist: cl.lines.map((l) => `${l.ok === true ? 'PASS' : l.ok === false ? 'FAIL' : 'CAUTION'}: ${l.text}`),
+      instrumentValidated: Boolean(inst.validated),
+      dailyLevelsNearPrice: levelsToDraw(daily).map((l) => `${l.label} ${f(l.price)}${l.tags.length ? ' (' + l.tags.join(', ') + ')' : ''}`),
+    };
+    const take = await writeCommentary(png, facts, cfg);
+    if (take) lines.splice(lines.length - 2, 0, '', `🧠 <b>Claude</b>\n${tg.html(take)}`);
+  }
+  const caption = lines.join('\n');
+  return { caption, png, checklist: cl };
+}
+
+async function deliver(alert, fileTag) {
+  if (DRY) {
+    console.log('\n' + alert.caption.replace(/<[^>]+>/g, ''));
+    if (alert.png) {
+      const p = path.join(CHART_DIR, `${fileTag}.png`);
+      fs.writeFileSync(p, alert.png);
+      console.log(`[chart] ${p}`);
+    }
+    return;
+  }
+  if (alert.png) await tg.sendPhoto(alert.png, alert.caption);
+  else await tg.sendMessage(alert.caption);
+}
+
+// ---------- one check of everything ----------
+async function fetchAll(inst, tfs) {
+  const out = {};
+  for (const tf of tfs) out[tf] = await getCandles(inst, tf, cfg.barsToLoad);
+  return out;
+}
+
+function htfBiasFor(tf, candles) {
+  const b = {};
+  for (const h of HTF[tf] || []) if (candles[h]?.length) b[h] = structureBias(candles[h]);
+  return b;
+}
+
+// A setup is identified by its level's bar. Once one of its stages was alerted, all later stages follow.
+const START_STAGES = ['line', 'warning', 'choch', 'sweep', 'armed', 'entry', 'indication', 'rearmed'];
+function passesHtfFilter(state, key, tf, ev, htfBias) {
+  state.setups ??= [];
+  const setupId = `${key}|${ev.strategy}|${ev.side}|${ev.idx?.level}`;
+  const known = state.setups.includes(setupId);
+  let pass = known;
+  if (!known && START_STAGES.includes(ev.type)) {
+    const want = ev.side === 'BUY' ? 'bullish' : 'bearish';
+    pass = !cfg.notify.htfFilter?.[tf] || Object.values(htfBias).every((b) => b.bias === want);
+  }
+  if (pass && !known) { state.setups.push(setupId); state.setups = state.setups.slice(-500); }
+  return pass;
+}
+
+async function cycle(state, { first = false } = {}) {
+  const tfs = cfg.timeframes;
+  const needed = [...new Set([...tfs, ...tfs.flatMap((t) => HTF[t] || []), '1d'])];
+  const summary = [];
+  let usdJpy = NaN;
+  const all = {};
+  state.fails ??= {};
+  for (const inst of cfg.instruments) {
+    try {
+      all[inst.name] = await fetchAll(inst, needed);
+      if (state.fails[inst.name] >= 4 && !DRY) await tg.sendMessage(`✅ ${tg.html(inst.name)} data is back.`).catch(() => {});
+      state.fails[inst.name] = 0;
+    } catch (e) {
+      console.error(`[${inst.name}] data error: ${e.message}`);
+      state.fails[inst.name] = (state.fails[inst.name] || 0) + 1;
+      // tell the user once, after an hour of failures (4 checks), so a silent bot never looks like a quiet market
+      if (state.fails[inst.name] === 4 && !DRY) {
+        await tg.sendMessage(`⚠️ <b>${tg.html(inst.name)}</b>: no data for the last hour.\n${tg.html(e.message)}`).catch(() => {});
+      }
+    }
+  }
+  const uj = all.USDJPY?.['15m'];
+  if (uj?.length) usdJpy = uj[uj.length - 1].c;
+
+  for (const inst of cfg.instruments) {
+    const candles = all[inst.name];
+    if (!candles) continue;
+    for (const tf of tfs) {
+      const bars = candles[tf];
+      if (!bars || bars.length < 60) continue;
+      const key = `${inst.name}|${tf}`;
+      const a = analyse(bars, tf);
+      const lastT = bars[bars.length - 1].t;
+      const prev = state.lastBar[key];
+      for (const s of [...a.ind.state.map((x) => ({ ...x, strat: 'indication' })), ...a.cont.state.map((x) => ({ ...x, strat: 'continuation' }))]) {
+        if (s.stage > 0) summary.push(`${s.side === 'BUY' ? '🟢' : '🔴'} ${inst.label || inst.name} ${tf}: ${s.strat} ${s.side} ${s.stageName} @ ${s.level.toFixed(decimalsFor(bars[bars.length - 1].c))}`);
+      }
+      if (prev === undefined || first) {
+        state.lastBar[key] = prev ?? lastT; // first sight of this series: don't replay history
+        if (prev === undefined) continue;
+      }
+      const fresh = [...a.ind.events, ...a.cont.events].filter((e) => e.t > state.lastBar[key]);
+      let ok = true;
+      for (const ev of fresh) {
+        const id = `${key}|${ev.strategy}|${ev.side}|${ev.type}|${ev.t}`;
+        const wanted = cfg.notify[ev.strategy].includes(ev.type) && cfg.notify.send.includes(ev.type);
+        log({ at: new Date().toISOString(), inst: inst.name, tf, ...ev, swings: undefined, wanted });
+        if (!wanted || state.sent.includes(id)) continue;
+        const htfBias = htfBiasFor(tf, candles);
+        if (!passesHtfFilter(state, key, tf, ev, htfBias)) { console.log(`[filtered] ${id} (higher timeframes disagree)`); continue; }
+        try {
+          const alert = await buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, candles['1d']);
+          await deliver(alert, `${inst.name}_${tf}_${ev.strategy}_${ev.side}_${ev.type}_${ev.t}`);
+          state.sent.push(id);
+          console.log(`[sent] ${id}`);
+        } catch (e) {
+          ok = false;
+          console.error(`[${id}] send failed: ${e.message}`);
+        }
+      }
+      if (ok) state.lastBar[key] = lastT;
+    }
+  }
+  saveState(state);
+  return summary;
+}
+
+// ---------- CLI modes ----------
+async function scan() {
+  for (const inst of cfg.instruments) {
+    for (const tf of cfg.timeframes) {
+      try {
+        const bars = await getCandles(inst, tf, cfg.barsToLoad);
+        const a = analyse(bars, tf);
+        const d = decimalsFor(bars[bars.length - 1].c);
+        const st = [...a.ind.state.map((s) => ['IND', s]), ...a.cont.state.map((s) => ['CONT', s])]
+          .filter(([, s]) => s.stage > 0)
+          .map(([k, s]) => `${k} ${s.side} ${s.stageName} @ ${s.level.toFixed(d)}`);
+        console.log(`${(inst.label || inst.name).padEnd(26)} ${tf.padEnd(4)} last ${bars[bars.length - 1].c.toFixed(d).padStart(12)}  ${st.join(' | ') || '-'}`);
+      } catch (e) { console.log(`${inst.name} ${tf}: ${e.message}`); }
+    }
+  }
+}
+
+async function history(name, tf) {
+  const inst = cfg.instruments.find((i) => i.name.toLowerCase() === String(name).toLowerCase());
+  if (!inst) throw new Error(`Unknown instrument ${name}. Use one of: ${cfg.instruments.map((i) => i.name).join(', ')}`);
+  const bars = await getCandles(inst, tf, cfg.barsToLoad);
+  const a = analyse(bars, tf);
+  const d = decimalsFor(bars[bars.length - 1].c);
+  const f = (p) => (Number.isFinite(p) ? p.toFixed(d) : '-');
+  const evs = [...a.ind.events, ...a.cont.events].sort((x, y) => x.t - y.t);
+  console.log(`${inst.name} ${tf}: ${bars.length} bars from ${utc(bars[0].t)} to ${utc(bars[bars.length - 1].t)} (swing ${a.ind.swingLen}/${a.cont.swingLen})`);
+  for (const e of evs) {
+    console.log(`${utc(e.t)}  ${e.strategy.padEnd(12)} ${e.side.padEnd(4)} ${e.type.padEnd(11)} lvl ${f(e.level)}  prot ${f(e.protected)}  SL ${f(e.stop)}  TP ${f(e.target)}`);
+  }
+  if (has('--chart')) {
+    const last = [...evs].reverse().find((e) => cfg.notify.photo.includes(e.type));
+    if (last) {
+      const candles = await fetchAll(inst, [...new Set([tf, ...(HTF[tf] || []), '1d'])]);
+      const alert = await buildAlert(inst, tf, bars, last, a, htfBiasFor(tf, candles), NaN, candles['1d']);
+      const p = path.join(CHART_DIR, `history_${inst.name}_${tf}.png`);
+      fs.writeFileSync(p, alert.png);
+      console.log('\n' + alert.caption.replace(/<[^>]+>/g, ''));
+      console.log(`[chart] ${p}`);
+    }
+  }
+}
+
+async function testTelegram() {
+  if (!process.env.TELEGRAM_BOT_TOKEN) throw new Error('Set TELEGRAM_BOT_TOKEN in oanda-bot/.env first');
+  if (!process.env.TELEGRAM_CHAT_ID) {
+    const chats = await tg.findChatId();
+    if (!chats.length) console.log('No chats yet. Open your bot in Telegram, press Start / send it any message, then run this again.');
+    for (const c of chats) console.log(`TELEGRAM_CHAT_ID=${c.id}   (${c.name})`);
+    return;
+  }
+  const inst = cfg.instruments[0];
+  const tf = '1h';
+  const bars = await getCandles(inst, tf, cfg.barsToLoad);
+  const a = analyse(bars, tf);
+  const evs = [...a.ind.events, ...a.cont.events].filter((e) => cfg.notify.photo.includes(e.type)).sort((x, y) => x.t - y.t);
+  const ev = evs[evs.length - 1];
+  if (!ev) { await tg.sendMessage('✅ ICC bot connected (no recent setup to draw).'); return; }
+  const candles = await fetchAll(inst, [...new Set([tf, ...(HTF[tf] || []), '1d'])]);
+  const alert = await buildAlert(inst, tf, bars, ev, a, htfBiasFor(tf, candles), NaN, candles['1d']);
+  await tg.sendPhoto(alert.png, '🧪 <b>TEST</b> (latest historical signal)\n' + alert.caption);
+  console.log('Sent a test alert to Telegram.');
+}
+
+async function checkSetup() {
+  const notes = [];
+  if (!oandaConfigured()) notes.push('OANDA not configured: instruments on the OANDA feed will fail (set FEED_OVERRIDE=deriv to test on Deriv data).');
+  else {
+    try {
+      const avail = new Set(await listInstruments());
+      for (const i of cfg.instruments) {
+        const f = feedFor(i);
+        if (f.feed === 'oanda' && !avail.has(f.symbol)) notes.push(`${i.name}: ${f.symbol} is not tradable on this OANDA account. Set "feed": "deriv" for it in config.json.`);
+      }
+    } catch (e) { notes.push(`OANDA check failed: ${e.message}`); }
+  }
+  if (DRY) notes.push('Telegram not configured (or --dry-run): alerts print here and charts save to data/charts/.');
+  for (const n of notes) console.warn('[setup] ' + n);
+}
+
+function msUntilNextCheck() {
+  const period = 900 * 1000; // every 15-minute close covers 15m, 1h and 4h closes
+  const delay = 20 * 1000;   // give the broker a moment to finalise the candle
+  const now = Date.now();
+  return Math.ceil((now - delay) / period) * period + delay - now || period;
+}
+
+async function main() {
+  if (has('--scan')) return scan();
+  if (has('--history')) { const i = args.indexOf('--history'); return history(args[i + 1] || 'XAUUSD', args[i + 2] || '1h'); }
+  if (has('--test-telegram')) return testTelegram();
+
+  await checkSetup();
+  const state = loadState();
+  const firstEver = Object.keys(state.lastBar).length === 0;
+  const summary = await cycle(state, { first: firstEver });
+  // --cron (GitHub Actions, every 15 min): only the very first run sends the startup summary
+  if (cfg.notify.startupSummary && (!has('--cron') || firstEver)) {
+    const text = `🤖 <b>ICC bot started</b> (phase 1, alerts only)\n${cfg.instruments.length} instruments · ${cfg.timeframes.join(', ')}\n\n<b>Active setups now</b>\n${summary.length ? tg.html(summary.join('\n')) : 'none'}`;
+    if (DRY) console.log('\n' + text.replace(/<[^>]+>/g, ''));
+    else await tg.sendMessage(text).catch((e) => console.error('startup message failed:', e.message));
+  }
+  if (has('--once') || has('--cron')) return;
+  const loop = async () => {
+    try { await cycle(state); } catch (e) { console.error('cycle error:', e); }
+    setTimeout(loop, msUntilNextCheck());
+  };
+  const wait = msUntilNextCheck();
+  console.log(`Watching. Next check in ${Math.round(wait / 1000)}s (every 15 min, 20s after the close).`);
+  setTimeout(loop, wait);
+}
+
+main().catch((e) => { console.error(e.message || e); process.exit(1); });

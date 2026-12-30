@@ -1,0 +1,81 @@
+# ICC signal bot (phase 1: alerts only)
+
+Pulls candles, runs your two ICC models, and sends each stage to Telegram with a chart image and a rule checklist.
+It never places trades in phase 1.
+
+```
+OANDA (or Deriv) candles → ICC Indication + ICC Continuation → checklist + chart PNG → Telegram
+```
+
+- **Instruments:** XAUUSD, BTCUSD, GBPJPY, NAS100, US30, USDJPY (OANDA) and Volatility 15 (1s) Index (Deriv: OANDA doesn't list it)
+- **Timeframes:** 15m, 1H, 4H. The bot checks 20 seconds after every 15-minute close.
+- **Strategies:** ports of `scripts/icc-indication-level.pine` and `scripts/icc-continuation-level.pine` with their default inputs (`config.json → strategies`)
+
+## Setup
+
+```bash
+cd oanda-bot
+npm install
+cp .env.example .env      # then fill it in
+```
+
+1. **Telegram:** message @BotFather, send `/newbot`, and put the token in `TELEGRAM_BOT_TOKEN`. Open your new bot, press Start, then run
+   `npm run test-telegram`. It prints your `TELEGRAM_CHAT_ID`. Put that in `.env` and run it again: you should get a test chart.
+2. **OANDA:** open a practice account, generate an API token (Manage API Access), and set `OANDA_API_TOKEN` and `OANDA_ACCOUNT_ID`.
+   On startup the bot warns you about any instrument your OANDA account can't trade (BTC depends on your region). For those, set `"feed": "deriv"` in `config.json`.
+3. **No OANDA yet?** Put `FEED_OVERRIDE=deriv` in `.env` and every instrument uses Deriv's free public feed. Deriv's NAS100/US30 are its OTC prices, so expect small differences from OANDA.
+4. **Claude commentary (optional):** `ant auth login`, or put `ANTHROPIC_API_KEY=` in `.env`. See *Claude commentary* below.
+
+## Run
+
+| Command | What it does |
+|---|---|
+| `npm start` | Runs forever. Sends a startup summary of active setups, then alerts on each new stage. |
+| `npm run once` | Does one check, then exits |
+| `node run.js --dry-run` | Prints the alerts and saves charts to `data/charts/` instead of sending them |
+| `npm run scan` | Shows the current stage for every instrument and timeframe |
+| `node run.js --history XAUUSD 1h --chart` | Lists every signal in the loaded bars and draws the latest one (use this for the phase 2 comparison with TradingView) |
+| `npm test` | Runs the strategy tests |
+
+The first run only records where each chart is, so it doesn't flood you with old signals. After that, every new stage is sent once (tracked in `data/state.json`), and every signal is logged to `data/signals.jsonl`.
+
+## What gets sent
+
+Settings live in `config.json → notify`:
+- `send`: which stages alert you (default: warning, line, choch, armed, entry, indication, rearmed, invalidated, stop, target)
+- `photo`: which of those come with a chart image (warning, line, choch, armed, entry, indication). `warning` = reversal heads-up (failed HH/LL, level known), `line` = continuation heads-up (line exists, not broken yet)
+- `htfFilter`: when on (the default for 15m), a 15m setup is only sent if the 1H and 4H structure agree with its direction (your "15m only refines" rule). Once a setup has been sent, its follow-ups (stop/target/invalidated) are always sent.
+
+Each setup alert includes entry, SL, TP, a position size for your risk % (from your OANDA balance, or `config.json → risk` without one), and the checklist:
+higher-timeframe structure, CHoCH on a close, liquidity sweep, supply/demand zone grade, 1:3 floor, a chasing check (price more than 0.5 ATR from the level), NY-open window, instrument scope (rules.json is validated for XAUUSD only), and conflicts with the other strategy.
+
+## Daily support / resistance
+
+Every chart shows the nearest daily S/R levels (up to 3 above and 3 below price), and every setup alert gets two checklist lines:
+- whether the swing that makes the setup formed at a daily level (✅ *Swing formed at daily resistance (old sup) 3875.64 (major, flip, 2x)*), or ⚠️ when it didn't
+- whether a daily level sits between entry and target (⚠️ *Daily support 3538.30 in the way at 0.8R*)
+
+The levels come from daily swing highs and lows. Minor levels use candle bodies with swing length 3. Major levels use wicks with 15 bars each side, and on OANDA a break is marked "vol break" when tick volume confirms it. Both are adapted from LuxAlgo's "Support and Resistance Levels with Breaks" (CC BY-NC-SA 4.0, personal use). Swings within 0.3 daily ATR merge into one level. A level that formed as a high and now sits below price (or a low now above price) is marked **flip**.
+
+## Claude commentary
+
+For chart alerts (choch, armed, entry, indication), Claude (`claude-opus-5-6`, effort `medium`) looks at the chart image and the numbers and writes 3 to 5 sentences: what the chart shows, the strongest point for and against the setup, what would confirm or kill it, and a `Verdict:` line (Fits the rules / Wait / Skip). Settings are in `config.json → commentary`.
+
+Credentials: `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`.
+Without credentials, alerts still go out, just without the commentary. Cost is roughly $0.03–0.05 per commented alert. If a request is declined, the server-side fallback (`fallbacks: "default"`) retries it on another model.
+
+## Running 24/7 on a server (alerts while your Mac is off)
+
+Any small Linux server works (Ubuntu 22.04/24.04 with 1 GB RAM is plenty), for example a Hetzner CX22 or a DigitalOcean basic droplet.
+1. Create the server with your SSH key added.
+2. On a server, Claude commentary needs a key: add `ANTHROPIC_API_KEY=...` to `.env` (an `ant auth login` on your Mac doesn't carry over).
+3. From this folder on your Mac: `./deploy/deploy.sh ubuntu@SERVER_IP` (Oracle Cloud, free) or `root@SERVER_IP` (DigitalOcean, Hetzner). The first run installs Node 22, the fonts and a systemd service (auto-start on boot, restart on crash). Later runs push code changes.
+4. Logs: `ssh root@SERVER_IP journalctl -u icc-bot -f`. Stop: `ssh root@SERVER_IP systemctl stop icc-bot`.
+
+Run the bot in one place only (server *or* Mac), or every alert arrives twice. If an instrument gets no data for an hour, the bot sends a ⚠️ Telegram message, and a ✅ message when the data comes back.
+
+## Known differences from TradingView (check these in phase 2)
+- Pivot ties: when two bars are equal, the older one counts as the swing. This is the common reading of `ta.pivothigh`, but it needs confirming against the chart.
+- Warm-up: the bot replays the last 500 bars, while TradingView uses the full history. Long-lived setups older than about 80 bars can differ.
+- OANDA candles are mid prices, aligned to 17:00 New York, the same as TradingView's OANDA feed.
+- Continuation entry defaults to **"On the break"**, as your Pine indicator does. Set `"entryMode": "On the retest of the line"` to wait for the retest instead.

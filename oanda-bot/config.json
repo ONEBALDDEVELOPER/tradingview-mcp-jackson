@@ -1,0 +1,177 @@
+{
+  "_comment": "feed: 'oanda' or 'deriv'. Each instrument lists its symbol on both feeds. Set FEED_OVERRIDE=deriv in .env to test everything on Deriv's free public feed before the OANDA account exists. Volatility 15 (1s) only exists on Deriv.",
+  "instruments": [
+    {
+      "name": "XAUUSD",
+      "feed": "oanda",
+      "oanda": "XAU_USD",
+      "deriv": "frxXAUUSD",
+      "validated": true
+    },
+    {
+      "name": "BTCUSD",
+      "feed": "deriv",
+      "oanda": "BTC_USD",
+      "deriv": "cryBTCUSD",
+      "_note": "BTC_USD is not tradable on the OANDA account (UK), so Deriv cryBTCUSD is used"
+    },
+    {
+      "name": "GBPJPY",
+      "feed": "oanda",
+      "oanda": "GBP_JPY",
+      "deriv": "frxGBPJPY"
+    },
+    {
+      "name": "NAS100",
+      "feed": "oanda",
+      "oanda": "NAS100_USD",
+      "deriv": "OTC_NDX"
+    },
+    {
+      "name": "US30",
+      "feed": "oanda",
+      "oanda": "US30_USD",
+      "deriv": "OTC_DJI"
+    },
+    {
+      "name": "USDJPY",
+      "feed": "oanda",
+      "oanda": "USD_JPY",
+      "deriv": "frxUSDJPY"
+    },
+    {
+      "name": "VOL15_1S",
+      "label": "Volatility 15 (1s) Index",
+      "feed": "deriv",
+      "deriv": "1HZ15V",
+      "contractSize": 1
+    }
+  ],
+  "timeframes": [
+    "15m",
+    "1h",
+    "4h"
+  ],
+  "barsToLoad": 500,
+  "risk": {
+    "riskPercent": 1.0,
+    "accountBalance": 10000,
+    "accountCurrency": "USD",
+    "_note": "accountBalance/accountCurrency are only used when no OANDA account is configured (or for Deriv instruments)."
+  },
+  "notify": {
+    "_comment": "Which stages go to Telegram. 'photo' stages send a chart image; the others send a short text.",
+    "indication": [
+      "warning",
+      "choch",
+      "sweep",
+      "armed",
+      "entry",
+      "invalidated",
+      "expired",
+      "stop",
+      "target",
+      "time_exit",
+      "rearmed"
+    ],
+    "continuation": [
+      "line",
+      "indication",
+      "armed",
+      "entry",
+      "invalidated",
+      "expired",
+      "stop",
+      "target",
+      "time_exit",
+      "skipped"
+    ],
+    "send": [
+      "warning",
+      "line",
+      "choch",
+      "armed",
+      "entry",
+      "invalidated",
+      "stop",
+      "target",
+      "indication",
+      "rearmed"
+    ],
+    "photo": [
+      "warning",
+      "line",
+      "choch",
+      "armed",
+      "entry",
+      "indication"
+    ],
+    "startupSummary": true,
+    "htfFilter": {
+      "_comment": "true = only alert setups whose direction matches every higher timeframe (15m needs 1H+4H, 1h needs 4H, 4h needs Daily). Follow-up stages of an alerted setup are always sent.",
+      "15m": true,
+      "1h": false,
+      "4h": false
+    }
+  },
+  "strategies": {
+    "indication": {
+      "_source": "scripts/icc-indication-level.pine (defaults)",
+      "swingLtf": 3,
+      "swingHtf": 5,
+      "eqTol": 0.25,
+      "lvlSrc": "Body edge",
+      "pivSrc": "Body",
+      "requireSweep": false,
+      "expireBars": 80,
+      "stopBuf": 0.1,
+      "rr": 3.0,
+      "holdBars": 80,
+      "chochBuf": 0.25,
+      "blockOpp": true,
+      "rearm": true,
+      "stopIncEntry": true,
+      "fillOnClose": true,
+      "trackSell": true,
+      "trackBuy": true
+    },
+    "continuation": {
+      "_source": "scripts/icc-continuation-level.pine (defaults)",
+      "swingLtf": 3,
+      "swingHtf": 5,
+      "pivSrc": "Body",
+      "needTrend": true,
+      "brkBuf": 0.0,
+      "maxAge": 100,
+      "entryMode": "On the break",
+      "armDist": 1.0,
+      "expireBars": 60,
+      "blockOpp": true,
+      "replaceOld": true,
+      "stopMode": "Protected HL/LH",
+      "stopBuf": 0.1,
+      "rr": 3.0,
+      "minRiskAtr": 0.5,
+      "maxRiskAtr": 8.0,
+      "holdBars": 80,
+      "trackBuy": true,
+      "trackSell": true
+    }
+  },
+  "checklist": {
+    "chaseAtr": 0.5,
+    "zoneNearAtr": 0.5,
+    "nyOpenBlockMinutes": 15
+  },
+  "commentary": {
+    "_comment": "Claude reads the chart image + numbers and writes a short take. Needs `ant auth login` or ANTHROPIC_API_KEY. Model: claude-opus-5-6 (override with CLAUDE_MODEL in .env).",
+    "enabled": true,
+    "effort": "medium",
+    "stages": [
+      "choch",
+      "armed",
+      "entry",
+      "indication"
+    ]
+  }
+}

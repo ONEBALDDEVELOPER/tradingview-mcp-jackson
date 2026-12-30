@@ -1,0 +1,61 @@
+name: ICC signal bot
+
+# Runs the bot once, just after every 15-minute candle close. GitHub can start scheduled runs late
+# at busy times; the bot catches up on any candles it missed, and never sends the same alert twice.
+on:
+  schedule:
+    - cron: '1,16,31,46 * * * *'
+  workflow_dispatch: {}
+
+concurrency:
+  group: icc-bot
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: oanda-bot
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: oanda-bot/package-lock.json
+
+      - name: Install
+        run: |
+          fc-list | grep -qi dejavu || (sudo apt-get update -qq && sudo apt-get install -y -qq fonts-dejavu-core)
+          npm ci --omit=dev --no-audit --no-fund
+
+      # The bot's memory (which alerts were sent, last candle seen) is kept between runs in the Actions cache.
+      - name: Restore bot state
+        uses: actions/cache/restore@v4
+        with:
+          path: oanda-bot/data/state.json
+          key: icc-state-${{ github.run_id }}
+          restore-keys: icc-state-
+
+      - name: Check markets and send alerts
+        env:
+          OANDA_API_TOKEN: ${{ secrets.OANDA_API_TOKEN }}
+          OANDA_ACCOUNT_ID: ${{ secrets.OANDA_ACCOUNT_ID }}
+          OANDA_ENV: practice
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: node run.js --cron
+
+      - name: Save bot state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: oanda-bot/data/state.json
+          key: icc-state-${{ github.run_id }}
