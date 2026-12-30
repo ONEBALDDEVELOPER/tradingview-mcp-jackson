@@ -39,7 +39,13 @@
       "name": "NAS100",
       "feed": "oanda",
       "oanda": "NAS100_USD",
-      "deriv": "OTC_NDX"
+      "deriv": "OTC_NDX",
+      "mute": {
+        "_comment": "No ICC Breakthrough alerts on the 15m: 199 trades, -11.2R in the backtest of 2026-12-30 (1H and 4H were profitable).",
+        "continuation": [
+          "15m"
+        ]
+      }
     }
   ],
   "timeframes": [

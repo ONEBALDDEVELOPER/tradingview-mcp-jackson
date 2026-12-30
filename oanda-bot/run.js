@@ -252,7 +252,9 @@ async function cycle(state, { first = false } = {}) {
       let ok = true;
       for (const ev of fresh) {
         const id = `${key}|${ev.strategy}|${ev.side}|${ev.type}|${ev.t}`;
-        const wanted = cfg.notify[ev.strategy].includes(ev.type) && cfg.notify.send.includes(ev.type);
+        // per-instrument mute: e.g. "mute": { "continuation": ["15m"] } stops that strategy's alerts on that timeframe
+        const muted = inst.mute?.[ev.strategy]?.includes(tf);
+        const wanted = !muted && cfg.notify[ev.strategy].includes(ev.type) && cfg.notify.send.includes(ev.type);
         log({ at: new Date().toISOString(), inst: inst.name, tf, ...ev, swings: undefined, wanted });
         if (!wanted || state.sent.includes(id)) continue;
         const htfBias = htfBiasFor(tf, candles);
