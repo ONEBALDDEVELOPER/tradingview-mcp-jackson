@@ -8,7 +8,7 @@ OANDA (or Deriv) candles → ICC Reversal + ICC Breakthrough → checklist + cha
 ```
 
 - **Instruments:** XAUUSD, NAS100 and US30 (1H only) (OANDA). To add more, put them back in `instruments` in `config.json`; Deriv symbols are supported for markets OANDA does not list
-- **Timeframes:** 15m, 1H, 4H. The bot checks 20 seconds after every 15-minute close.
+- **Timeframes:** 15m, 1H, 4H. The bot runs every 5 minutes; alerts come after each 15-minute close, and the runs in between answer your questions.
 - **Strategies:** **ICC Reversal** (port of `scripts/icc-indication-level.pine`, key `indication` in `config.json`) and **ICC Breakthrough** (port of `scripts/icc-continuation-level.pine`, key `continuation`), with the settings from your TradingView chart
 - **Nested timeframes:** each timeframe trades inside the one above it (Daily → 4H → 1H → 15m). A reversal should form at a level of the timeframe above and turn back with its trend; a breakthrough should trade in its trend. When the timeframe above closes beyond its protected swing (its LH in a downtrend, its HL in an uptrend), the bot sends a ⛔ *plan void* message
 
@@ -75,10 +75,28 @@ Any small Linux server works (Ubuntu 22.04/24.04 with 1 GB RAM is plenty), for e
 
 Run the bot in one place only (server *or* Mac), or every alert arrives twice. If an instrument gets no data for an hour, the bot sends a ⚠️ Telegram message, and a ✅ message when the data comes back.
 
-## Free 15-minute timer (cron-job.org)
+## Ask the bot (Telegram)
+
+Send the bot a message and it replies on its next run (within 5 minutes). It answers only your `TELEGRAM_CHAT_ID`.
+
+| Ask | Reply |
+|---|---|
+| `/update`, "whats the update?" | Price and today's change, the daily swing and lean, 4H/1H/15m structure, VWAP cross, nearest daily levels, setups |
+| `/daily`, "daily report" | The daily briefing, now |
+| `/sessions`, "review the sessions" | The latest Asia, London and New York sessions: high, low, range against its usual size, direction, and which session or previous-day highs and lows it swept or broke |
+| `/setups`, "any trades?" | The setups being tracked now |
+| `/help` | What you can ask |
+
+Add a market to ask about one only: "gold update", "nasdaq sessions", "us30 daily". Several questions in one
+message get several replies. Session hours (in each city's own time, so summer time is handled) are Asia 09:00–18:00
+Tokyo, London 08:00–17:00 London and New York 08:00–17:00 New York; change them with a `sessions` list in
+`config.json` (`[{ "name", "tz", "start", "end" }]`). To try a question without Telegram:
+`node run.js --ask "whats the update?"`.
+
+## Free 5-minute timer (cron-job.org)
 
 GitHub's own schedule can be slow to start, or never start, on some accounts. cron-job.org (free) can press the
-workflow's "Run workflow" button every 15 minutes instead. Running twice is harmless: the bot never sends the
+workflow's "Run workflow" button every 5 minutes instead. Running twice is harmless: the bot never sends the
 same alert twice.
 
 1. GitHub token (only you see it, never paste it in a chat): GitHub, Settings, Developer settings, Personal access
@@ -86,7 +104,7 @@ same alert twice.
    `icc-signal-bot`. Permissions, Repository: **Actions: Read and write** (nothing else). Copy the token.
 2. cron-job.org: sign up, **Create cronjob**.
    - URL: `https://api.github.com/repos/ONEBALDDEVELOPER/icc-signal-bot/actions/workflows/icc-bot.yml/dispatches`
-   - Schedule: Custom, minutes `2,17,32,47`, every hour, every day
+   - Schedule: Custom, minutes `2,7,12,17,22,27,32,37,42,47,52,57`, every hour, every day (every 5 minutes, 2 minutes after each 5)
    - Advanced: method **POST**; body `{"ref":"main"}`; headers
      `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`,
      `X-GitHub-Api-Version: 2022-11-28`, `Content-Type: application/json`, `User-Agent: icc-signal-bot`

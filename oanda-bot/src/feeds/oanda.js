@@ -59,3 +59,12 @@ export async function quoteToHome(instrument) {
   if (p) return Number(p.negativeUnits);
   return 1;
 }
+
+// Latest mid price (the forming candle's price, not the last completed close).
+export async function getPrice(instrument) {
+  const id = process.env.OANDA_ACCOUNT_ID;
+  const data = await get(`/v3/accounts/${id}/pricing?instruments=${instrument}`);
+  const p = data.prices?.[0];
+  const bid = Number(p?.closeoutBid ?? p?.bids?.[0]?.price), ask = Number(p?.closeoutAsk ?? p?.asks?.[0]?.price);
+  return Number.isFinite(bid) && Number.isFinite(ask) ? (bid + ask) / 2 : NaN;
+}

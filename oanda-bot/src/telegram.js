@@ -53,6 +53,27 @@ export async function sendPhoto(png, caption) {
   return r;
 }
 
+// Long text: Telegram allows 4096 characters a message, so split at blank lines.
+export async function sendLong(text) {
+  const parts = [];
+  let cur = '';
+  for (const block of text.split('\n\n')) {
+    if (cur && (cur.length + block.length + 2) > 3900) { parts.push(cur); cur = block; } else cur = cur ? cur + '\n\n' + block : block;
+  }
+  if (cur) parts.push(cur);
+  for (const p of parts) await sendMessage(p);
+}
+
+// New messages sent to the bot since `offset` (and confirms the older ones to Telegram, so they come only once).
+export async function getUpdates(offset) {
+  return call('getUpdates', { offset, timeout: 0, allowed_updates: ['message'] });
+}
+
+// The menu Telegram shows when you type "/".
+export async function setCommands(commands) {
+  return call('setMyCommands', { commands });
+}
+
 // Finds the chat id of whoever last messaged the bot (setup helper).
 export async function findChatId() {
   const updates = await call('getUpdates', {});

@@ -13,4 +13,11 @@ export async function getCandles(inst, tf, count) {
   return feed === 'oanda' ? oanda.getCandles(symbol, tf, count) : deriv.getCandles(symbol, tf, count);
 }
 
+// Latest price: OANDA's live price, else the last completed 15m close.
+export async function getPrice(inst, fallback = NaN) {
+  const { feed, symbol } = feedFor(inst);
+  if (feed !== 'oanda') return fallback;
+  try { const p = await oanda.getPrice(symbol); return Number.isFinite(p) ? p : fallback; } catch { return fallback; }
+}
+
 export { oanda };

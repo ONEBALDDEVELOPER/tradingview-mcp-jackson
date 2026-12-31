@@ -1,10 +1,11 @@
 name: ICC signal bot
 
-# Runs the bot once, just after every 15-minute candle close. GitHub can start scheduled runs late
-# at busy times; the bot catches up on any candles it missed, and never sends the same alert twice.
+# Runs the bot every 5 minutes (cron-job.org presses "Run workflow"; GitHub's own schedule is a backup).
+# Alerts come after each 15-minute candle close; the runs in between answer questions sent to the bot in Telegram.
+# The bot catches up on any candles it missed, and never sends the same alert twice.
 on:
   schedule:
-    - cron: '2,17,32,47 * * * *'
+    - cron: '2-59/5 * * * *'
   workflow_dispatch:
     inputs:
       test:

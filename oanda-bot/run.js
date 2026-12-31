@@ -7,11 +7,12 @@
 //   node run.js --scan          print the current stage of every instrument/timeframe
 //   node run.js --history XAUUSD 1h [--chart]   list every signal in the loaded bars (for checking against TradingView)
 //   node run.js --test-telegram send a sample chart to Telegram (or list chat ids if TELEGRAM_CHAT_ID is missing)
+//   node run.js --ask "whats the update?"   print the reply the bot would send to that Telegram question
 import dotenv from 'dotenv';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getCandles, feedFor } from './src/feeds/index.js';
+import { getCandles, feedFor, getPrice } from './src/feeds/index.js';
 import { oandaConfigured, listInstruments } from './src/feeds/oanda.js';
 import { runIndication } from './src/strategies/icc-indication.js';
 import { runContinuation } from './src/strategies/icc-continuation.js';
@@ -27,6 +28,8 @@ import { positionSize } from './src/risk.js';
 import { tfSeconds } from './src/indicators.js';
 import * as tg from './src/telegram.js';
 import { writeCommentary, commentaryEnabled } from './src/commentary.js';
+import { briefingPart } from './src/reports.js';
+import { answer, COMMANDS, needsLongBars } from './src/chat.js';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(DIR, '.env'), quiet: true });
@@ -217,17 +220,22 @@ async function cycle(state, { first = false } = {}) {
   const summary = [];
   let usdJpy = NaN;
   const all = {};
-  state.fails ??= {};
+  state.failSince ??= {};
+  state.failWarned ??= {};
+  delete state.fails; // older count-based version
+  const nowS = Math.floor(Date.now() / 1000);
   for (const inst of cfg.instruments) {
     try {
       all[inst.name] = await fetchAll(inst, needed);
-      if (state.fails[inst.name] >= 4 && !DRY) await tg.sendMessage(`✅ ${tg.html(inst.name)} data is back.`).catch(() => {});
-      state.fails[inst.name] = 0;
+      if (state.failWarned[inst.name] && !DRY) await tg.sendMessage(`✅ ${tg.html(inst.name)} data is back.`).catch(() => {});
+      delete state.failSince[inst.name];
+      delete state.failWarned[inst.name];
     } catch (e) {
       console.error(`[${inst.name}] data error: ${e.message}`);
-      state.fails[inst.name] = (state.fails[inst.name] || 0) + 1;
-      // tell the user once, after an hour of failures (4 checks), so a silent bot never looks like a quiet market
-      if (state.fails[inst.name] === 4 && !DRY) {
+      state.failSince[inst.name] ??= nowS;
+      // tell the user once, after an hour of failures, so a silent bot never looks like a quiet market
+      if (!state.failWarned[inst.name] && nowS - state.failSince[inst.name] >= 3600 && !DRY) {
+        state.failWarned[inst.name] = true;
         await tg.sendMessage(`⚠️ <b>${tg.html(inst.name)}</b>: no data for the last hour.\n${tg.html(e.message)}`).catch(() => {});
       }
     }
@@ -279,7 +287,7 @@ async function cycle(state, { first = false } = {}) {
   }
   if (cfg.notify.dailyBriefing !== false) await dailyBriefing(state, all, summary, first);
   saveState(state);
-  return summary;
+  return { summary, all };
 }
 
 // Once per market per day, after the daily candle closes: the daily swing, the lean for the lower timeframes,
@@ -295,31 +303,8 @@ async function dailyBriefing(state, all, summary, first) {
     const seen = state.briefed[inst.name] !== undefined;
     state.briefed[inst.name] = lastD;
     if (first || !seen) continue; // first sight: remember the day, brief from the next close
-    const name = inst.label || inst.name;
-    const px = (all[inst.name]['15m'] || d).at(-1).c;
-    const f = (p) => (Number.isFinite(p) ? p.toFixed(decimalsFor(px)) : '-');
-    const ds = dailySwing(structureBias(d), px, f);
-    if (!ds) continue;
-    const h4 = all[inst.name]['4h']?.length ? structureBias(all[inst.name]['4h']) : null;
-    const h4txt = h4 && h4.bias !== 'unclear'
-      ? `4H: ${h4.bias === 'bearish' ? 'downtrend' : h4.bias === 'bullish' ? 'uptrend' : 'mixed'} (${h4.text}), now in a${h4.leg === 'up' ? 'n up' : ' down'}-leg${Number.isFinite(h4.protected) ? `; ${h4.bias === 'bearish' ? 'ends above' : 'ends below'} ${f(h4.protected)}` : ''}`
-      : null;
-    const lv = dailyLevels(d).levels;
-    const above = lv.filter((l) => l.price > px).sort((a, b) => a.price - b.price)[0];
-    const below = lv.filter((l) => l.price < px).sort((a, b) => b.price - a.price)[0];
-    // by where price is now: a level above is resistance (an old support if price fell through it), and the reverse
-    const tag = (l, up) => `${up ? (l.role === 'support' ? 'resistance, old support' : 'resistance') : (l.role === 'resistance' ? 'support, old resistance' : 'support')}${l.major ? ', major' : ''}`;
-    const lvTxt = [above && `above ${f(above.price)} (${tag(above, true)})`, below && `below ${f(below.price)} (${tag(below, false)})`].filter(Boolean).join(' · ');
-    const muted = (x) => Object.entries(inst.mute || {}).some(([k, tfs]) => Array.isArray(tfs) && tfs.some((t) => x.includes(` ${name} ${t}: ${SHORT[k]} `)));
-    const act = summary.filter((x) => x.includes(` ${name} `) && !muted(x));
-    parts.push([
-      `<b>${tg.html(name)}</b> · daily close ${new Date((lastD + 86400) * 1000).toISOString().slice(0, 10)}`,
-      `📅 ${tg.html(ds.text)}`,
-      `<i>${tg.html(ds.lean)}</i>`,
-      h4txt && tg.html(h4txt),
-      lvTxt && `Nearest daily levels: ${tg.html(lvTxt)}`,
-      `Active setups: ${act.length ? '\n' + tg.html(act.join('\n')) : 'none'}`,
-    ].filter(Boolean).join('\n'));
+    const part = briefingPart(inst, all[inst.name], summary, NaN, `daily close ${new Date((lastD + 86400) * 1000).toISOString().slice(0, 10)}`);
+    if (part) parts.push(part);
   }
   if (!parts.length) return;
   const text = `🗓 <b>Daily briefing</b>\n\n${parts.join('\n\n')}`;
@@ -353,6 +338,67 @@ async function planVoid(state, inst, candles) {
     log({ at: new Date().toISOString(), inst: inst.name, tf: p, type: 'plan_void', side: dn ? 'SELL' : 'BUY', level: b.protected, t: b.t });
     console.log(`[sent] ${id}`);
   }
+}
+
+// ---------- questions sent to the bot ----------
+async function chatContext(all, summary, questions) {
+  const prices = {}, bars15Long = {};
+  for (const inst of cfg.instruments) {
+    prices[inst.name] = await getPrice(inst, all[inst.name]?.['15m']?.at(-1)?.c);
+    // about 3 weeks of 15m candles, for each session's usual size
+    if (needsLongBars(questions)) bars15Long[inst.name] = await getCandles(inst, '15m', 2000).catch(() => all[inst.name]?.['15m']);
+  }
+  return { cfg, all, summary, prices, bars15Long, stamp: utc(Math.floor(Date.now() / 1000)) };
+}
+
+async function handleChat(state, all, summary) {
+  if (DRY) return;
+  try {
+    if (state.commandsSet !== 1) { await tg.setCommands(COMMANDS); state.commandsSet = 1; }
+    const updates = await tg.getUpdates(state.tgOffset);
+    if (!updates.length) return;
+    state.tgOffset = updates.at(-1).update_id + 1;
+    const mine = updates.filter((u) => u.message?.text && String(u.message.chat?.id) === String(process.env.TELEGRAM_CHAT_ID));
+    if (updates.length > mine.length) console.log(`[chat] ignored ${updates.length - mine.length} message(s) from other chats`);
+    if (!mine.length) return;
+    const ctx = await chatContext(all, summary, mine.map((u) => u.message.text));
+    for (const u of mine) {
+      const age = Math.floor(Date.now() / 1000) - u.message.date;
+      const replies = answer(u.message.text, ctx);
+      if (age > 600 && replies.length) replies[0] = `<i>You asked at ${utc(u.message.date)}.</i>\n` + replies[0];
+      for (const r of replies) await tg.sendLong(r);
+      console.log(`[chat] answered "${u.message.text.slice(0, 40)}" with ${replies.length} message(s)`);
+    }
+  } catch (e) {
+    console.error('[chat] failed:', e.message);
+  } finally {
+    saveState(state);
+  }
+}
+
+// the active-setup lines, as the check builds them (for --ask)
+function activeSummary(all) {
+  const out = [];
+  for (const inst of cfg.instruments) {
+    for (const tf of cfg.timeframes) {
+      const bars = all[inst.name]?.[tf];
+      if (!bars || bars.length < 60) continue;
+      const a = analyse(bars, tf, inst);
+      for (const s of [...a.ind.state.map((x) => ({ ...x, strat: 'indication' })), ...a.cont.state.map((x) => ({ ...x, strat: 'continuation' }))]) {
+        if (s.stage > 0) out.push(`${s.side === 'BUY' ? '🟢' : '🔴'} ${inst.label || inst.name} ${tf}: ${SHORT[s.strat]} ${s.side} ${s.stageName} @ ${s.level.toFixed(decimalsFor(bars[bars.length - 1].c))}`);
+      }
+    }
+  }
+  return out;
+}
+
+async function ask(question) {
+  const tfs = cfg.timeframes;
+  const needed = [...new Set([...tfs, ...tfs.flatMap((t) => HTF[t] || []), '1d'])];
+  const all = {};
+  for (const inst of cfg.instruments) all[inst.name] = await fetchAll(inst, needed);
+  const replies = answer(question, await chatContext(all, activeSummary(all), [question]));
+  for (const r of replies) console.log('\n' + r.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'));
 }
 
 // ---------- CLI modes ----------
@@ -445,11 +491,12 @@ async function main() {
   if (has('--scan')) return scan();
   if (has('--history')) { const i = args.indexOf('--history'); return history(args[i + 1] || 'XAUUSD', args[i + 2] || '1h'); }
   if (has('--test-telegram')) return testTelegram();
+  if (has('--ask')) return ask(args[args.indexOf('--ask') + 1] || 'help');
 
   await checkSetup();
   const state = loadState();
   const firstEver = Object.keys(state.lastBar).length === 0;
-  const summary = await cycle(state, { first: firstEver });
+  const { summary, all } = await cycle(state, { first: firstEver });
   // one line per run, so the GitHub log shows the bot really checked the market
   console.log(`[check] ${new Date().toISOString()} ${cfg.instruments.map((i) => i.name).join(', ')} · ${cfg.timeframes.join('/')} · ${firstEver ? 'first run (history not replayed)' : 'ok'} · ${summary.length} active setup(s)${DRY ? ' · TELEGRAM NOT CONFIGURED' : ''}`);
   // --cron (GitHub Actions, every 15 min): only the very first run sends the startup summary
@@ -458,9 +505,11 @@ async function main() {
     if (DRY) console.log('\n' + text.replace(/<[^>]+>/g, ''));
     else await tg.sendMessage(text).then((m) => console.log(`[startup] sent to Telegram (message ${m?.message_id})`)).catch((e) => console.error('startup message failed:', e.message));
   }
+  // answer any questions sent to the bot since the last run
+  await handleChat(state, all, summary);
   if (has('--once') || has('--cron')) return;
   const loop = async () => {
-    try { await cycle(state); } catch (e) { console.error('cycle error:', e); }
+    try { const r = await cycle(state); await handleChat(state, r.all, r.summary); } catch (e) { console.error('cycle error:', e); }
     setTimeout(loop, msUntilNextCheck());
   };
   const wait = msUntilNextCheck();
