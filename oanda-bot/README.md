@@ -93,6 +93,19 @@ Tokyo, London 08:00–17:00 London and New York 08:00–17:00 New York; change t
 `config.json` (`[{ "name", "tz", "start", "end" }]`). To try a question without Telegram:
 `node run.js --ask "whats the update?"`.
 
+## Read-only channel (for friends)
+
+To let others read the alerts without being able to ask the bot anything or see your account size:
+
+1. Telegram: **New Channel**, make it private, and invite your friends.
+2. Channel settings, **Administrators**, add your bot, with only **Post messages** on.
+3. Within 5 minutes the bot messages you privately with the channel's id. Put it in the GitHub secret
+   `TELEGRAM_CHANNEL_ID` (and in `.env` if you run the bot on your Mac).
+
+Alerts, plan-void messages and the daily briefing are then copied to the channel, **without the Size line**.
+Replies to questions only go to your own chat. The bot posts only to the channel in that secret, so adding it to
+any other channel does nothing.
+
 ## Free 5-minute timer (cron-job.org)
 
 GitHub's own schedule can be slow to start, or never start, on some accounts. cron-job.org (free) can press the

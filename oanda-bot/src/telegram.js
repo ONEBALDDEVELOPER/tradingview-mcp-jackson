@@ -31,11 +31,11 @@ async function call(method, body, attempts = 3) {
   }
 }
 
-export async function sendMessage(text) {
-  return call('sendMessage', { chat_id: process.env.TELEGRAM_CHAT_ID, text, parse_mode: 'HTML', disable_web_page_preview: true });
+export async function sendMessage(text, chatId = process.env.TELEGRAM_CHAT_ID) {
+  return call('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true });
 }
 
-export async function sendPhoto(png, caption) {
+export async function sendPhoto(png, caption, chatId = process.env.TELEGRAM_CHAT_ID) {
   // Telegram captions max 1024 characters: send the overflow as a follow-up message.
   let cap = caption, rest = '';
   if (cap.length > 1000) {
@@ -44,13 +44,29 @@ export async function sendPhoto(png, caption) {
     cap = cap.slice(0, cut);
   }
   const fd = new FormData();
-  fd.append('chat_id', process.env.TELEGRAM_CHAT_ID);
+  fd.append('chat_id', chatId);
   fd.append('caption', cap);
   fd.append('parse_mode', 'HTML');
   fd.append('photo', new Blob([png], { type: 'image/png' }), 'chart.png');
   const r = await call('sendPhoto', fd);
-  if (rest) await sendMessage(rest);
+  if (rest) await sendMessage(rest, chatId);
   return r;
+}
+
+// ---------- read-only channel (TELEGRAM_CHANNEL_ID) ----------
+// Alerts, plan-void messages and daily briefings are copied there, without the position-size line,
+// so people following the channel never see the account balance. Questions are answered only in your own chat.
+export const channelConfigured = () => Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHANNEL_ID);
+const forChannel = (text) => String(text).split('\n').filter((l) => !/^Size: /.test(l)).join('\n');
+
+export async function toChannel(text, png = null) {
+  if (!channelConfigured()) return;
+  try {
+    if (png) await sendPhoto(png, forChannel(text), process.env.TELEGRAM_CHANNEL_ID);
+    else await sendMessage(forChannel(text), process.env.TELEGRAM_CHANNEL_ID);
+  } catch (e) {
+    console.error('[channel] send failed:', e.message); // never holds up your own alerts
+  }
 }
 
 // Long text: Telegram allows 4096 characters a message, so split at blank lines.
@@ -66,7 +82,7 @@ export async function sendLong(text) {
 
 // New messages sent to the bot since `offset` (and confirms the older ones to Telegram, so they come only once).
 export async function getUpdates(offset) {
-  return call('getUpdates', { offset, timeout: 0, allowed_updates: ['message'] });
+  return call('getUpdates', { offset, timeout: 0, allowed_updates: ['message', 'my_chat_member'] });
 }
 
 // The menu Telegram shows when you type "/".

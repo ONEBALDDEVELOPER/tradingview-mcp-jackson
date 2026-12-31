@@ -178,6 +178,7 @@ async function deliver(alert, fileTag) {
   }
   if (alert.png) await tg.sendPhoto(alert.png, alert.caption);
   else await tg.sendMessage(alert.caption);
+  await tg.toChannel(alert.caption, alert.png);
 }
 
 // ---------- one check of everything ----------
@@ -331,7 +332,10 @@ async function dailyBriefing(state, all, summary, first) {
   if (!parts.length) return;
   const text = `🗓 <b>Daily briefing</b>\n\n${parts.join('\n\n')}`;
   if (DRY) console.log('\n' + text.replace(/<[^>]+>/g, ''));
-  else await tg.sendMessage(text).then(() => console.log('[briefing] sent')).catch((e) => console.error('briefing failed:', e.message));
+  else {
+    await tg.sendMessage(text).then(() => console.log('[briefing] sent')).catch((e) => console.error('briefing failed:', e.message));
+    await tg.toChannel(text);
+  }
 }
 
 // A parent timeframe closing beyond its protected swing ends every plan below it in that direction.
@@ -355,7 +359,7 @@ async function planVoid(state, inst, candles) {
       '', `Bar close ${utc(b.t + tfSeconds(p))}`,
     ].join('\n');
     if (DRY) console.log(`[dry-run] ${msg.replace(/<[^>]+>/g, '')}`);
-    else await tg.sendMessage(msg);
+    else { await tg.sendMessage(msg); await tg.toChannel(msg); }
     state.sent.push(id);
     log({ at: new Date().toISOString(), inst: inst.name, tf: p, type: 'plan_void', side: dn ? 'SELL' : 'BUY', level: b.protected, t: b.t });
     console.log(`[sent] ${id}`);
@@ -380,8 +384,20 @@ async function handleChat(state, all, summary) {
     const updates = await tg.getUpdates(state.tgOffset);
     if (!updates.length) return;
     state.tgOffset = updates.at(-1).update_id + 1;
+    // the bot was added to (or removed from) a channel or group: tell you its id, privately (never in the public log)
+    for (const u of updates.filter((x) => x.my_chat_member && x.my_chat_member.chat?.type !== 'private')) {
+      const m = u.my_chat_member, st = m.new_chat_member?.status;
+      const on = String(m.chat.id) === String(process.env.TELEGRAM_CHANNEL_ID);
+      const title = tg.html(m.chat.title || m.chat.type);
+      const text = st === 'administrator'
+        ? `📣 I'm now an admin of <b>${title}</b>.${on ? ' It is already the alerts channel.' : `\nTo copy alerts there, set the GitHub secret TELEGRAM_CHANNEL_ID to <code>${m.chat.id}</code>.`}`
+        : `📣 My status in <b>${title}</b> is now: ${tg.html(st)}.${st === 'member' ? ' Make me an admin with "Post messages" so I can post alerts.' : ''}`;
+      await tg.sendMessage(text).catch((e) => console.error('[chat] notice failed:', e.message));
+      console.log(`[chat] added/changed in a ${m.chat.type} (${st})`);
+    }
     const mine = updates.filter((u) => u.message?.text && String(u.message.chat?.id) === String(process.env.TELEGRAM_CHAT_ID));
-    if (updates.length > mine.length) console.log(`[chat] ignored ${updates.length - mine.length} message(s) from other chats`);
+    const others = updates.filter((u) => u.message).length - mine.length;
+    if (others > 0) console.log(`[chat] ignored ${others} message(s) from other chats`);
     if (!mine.length) return;
     const ctx = await chatContext(all, summary, mine.map((u) => u.message.text));
     for (const u of mine) {
