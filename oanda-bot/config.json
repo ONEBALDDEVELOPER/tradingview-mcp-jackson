@@ -71,6 +71,10 @@
     "4h"
   ],
   "barsToLoad": 500,
+  "barsToLoadByTf": {
+    "_comment": "4H loads about a year, so a trade held for months (gold 4H holds until stop or target) keeps its setup in view and still gets its exit alert.",
+    "4h": 2000
+  },
   "risk": {
     "riskPercent": 1.0,
     "accountBalance": 10000,

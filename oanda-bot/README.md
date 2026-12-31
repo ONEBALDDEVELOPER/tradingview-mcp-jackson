@@ -113,6 +113,6 @@ same alert twice.
 
 ## Known differences from TradingView (check these in phase 2)
 - Pivot ties: when two bars are equal, the older one counts as the swing. This is the common reading of `ta.pivothigh`, but it needs confirming against the chart.
-- Warm-up: the bot replays the last 500 bars, while TradingView uses the full history. Long-lived setups older than about 80 bars can differ.
+- Warm-up: the bot replays the last 500 bars (2,000 on the 4H, about a year: `barsToLoadByTf` in `config.json`), while TradingView uses the full history. Long-lived setups near the start of that window can differ. A stop or target alert for a trade whose entry was never alerted says so.
 - OANDA candles are mid prices, aligned to 17:00 New York, the same as TradingView's OANDA feed.
 - Breakthrough entry defaults to **"On the break"**, as your Pine indicator does. Set `"entryMode": "On the retest of the line"` to wait for the retest instead.

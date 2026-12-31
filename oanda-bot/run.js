@@ -181,9 +181,11 @@ async function deliver(alert, fileTag) {
 }
 
 // ---------- one check of everything ----------
+const barsFor = (tf) => cfg.barsToLoadByTf?.[tf] ?? cfg.barsToLoad;
+
 async function fetchAll(inst, tfs) {
   const out = {};
-  for (const tf of tfs) out[tf] = await getCandles(inst, tf, cfg.barsToLoad);
+  for (const tf of tfs) out[tf] = await getCandles(inst, tf, barsFor(tf));
   return out;
 }
 
@@ -288,6 +290,11 @@ async function cycle(state, { first = false } = {}) {
         if (!passesHtfFilter(state, key, tf, ev, htfBias)) { console.log(`[filtered] ${id} (not at a parent swing / not the parent's main leg)`); continue; }
         try {
           const alert = await buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, candles);
+          // an exit of a trade whose entry you never got (opened before the bot started, or muted then): say so
+          const eb = bars[ev.idx?.entry];
+          if (['stop', 'target', 'time_exit'].includes(ev.type) && eb && !state.sent.includes(`${key}|${ev.strategy}|${ev.side}|entry|${eb.t}`)) {
+            alert.caption = alert.caption.replace('\n', `\n<i>No entry alert was sent for this trade (entry ${utc(eb.t)}).</i>\n`);
+          }
           await deliver(alert, `${inst.name}_${tf}_${ev.strategy}_${ev.side}_${ev.type}_${ev.t}`);
           state.sent.push(id);
           console.log(`[sent] ${id}`);
@@ -422,7 +429,7 @@ async function scan() {
   for (const inst of cfg.instruments) {
     for (const tf of cfg.timeframes) {
       try {
-        const bars = await getCandles(inst, tf, cfg.barsToLoad);
+        const bars = await getCandles(inst, tf, barsFor(tf));
         const a = analyse(bars, tf, inst);
         const d = decimalsFor(bars[bars.length - 1].c);
         const st = [...a.ind.state.map((s) => ['IND', s]), ...a.cont.state.map((s) => ['CONT', s])]
@@ -437,7 +444,7 @@ async function scan() {
 async function history(name, tf) {
   const inst = cfg.instruments.find((i) => i.name.toLowerCase() === String(name).toLowerCase());
   if (!inst) throw new Error(`Unknown instrument ${name}. Use one of: ${cfg.instruments.map((i) => i.name).join(', ')}`);
-  const bars = await getCandles(inst, tf, cfg.barsToLoad);
+  const bars = await getCandles(inst, tf, barsFor(tf));
   const a = analyse(bars, tf, inst);
   const d = decimalsFor(bars[bars.length - 1].c);
   const f = (p) => (Number.isFinite(p) ? p.toFixed(d) : '-');
@@ -469,7 +476,7 @@ async function testTelegram() {
   }
   const inst = cfg.instruments[0];
   const tf = '1h';
-  const bars = await getCandles(inst, tf, cfg.barsToLoad);
+  const bars = await getCandles(inst, tf, barsFor(tf));
   const a = analyse(bars, tf, inst);
   const evs = [...a.ind.events, ...a.cont.events].filter((e) => cfg.notify.photo.includes(e.type)).sort((x, y) => x.t - y.t);
   const ev = evs[evs.length - 1];
