@@ -29,7 +29,8 @@ import { tfSeconds } from './src/indicators.js';
 import * as tg from './src/telegram.js';
 import { writeCommentary, commentaryEnabled } from './src/commentary.js';
 import { briefingPart } from './src/reports.js';
-import { answer, COMMANDS, needsLongBars } from './src/chat.js';
+import { answer, COMMANDS, needsLongBars, parseQuestion, sessionClosePost } from './src/chat.js';
+import { sessionList, SESSION_DEFAULTS } from './src/sessions.js';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(DIR, '.env'), quiet: true });
@@ -367,12 +368,12 @@ async function planVoid(state, inst, candles) {
 }
 
 // ---------- questions sent to the bot ----------
-async function chatContext(all, summary, questions) {
+async function chatContext(all, summary, questions, longBars = needsLongBars(questions)) {
   const prices = {}, bars15Long = {};
   for (const inst of cfg.instruments) {
     prices[inst.name] = await getPrice(inst, all[inst.name]?.['15m']?.at(-1)?.c);
     // about 3 weeks of 15m candles, for each session's usual size
-    if (needsLongBars(questions)) bars15Long[inst.name] = await getCandles(inst, '15m', 2000).catch(() => all[inst.name]?.['15m']);
+    if (longBars) bars15Long[inst.name] = await getCandles(inst, '15m', 2000).catch(() => all[inst.name]?.['15m']);
   }
   return { cfg, all, summary, prices, bars15Long, stamp: utc(Math.floor(Date.now() / 1000)) };
 }
@@ -405,13 +406,43 @@ async function handleChat(state, all, summary) {
       const replies = answer(u.message.text, ctx);
       if (age > 600 && replies.length) replies[0] = `<i>You asked at ${utc(u.message.date)}.</i>\n` + replies[0];
       for (const r of replies) await tg.sendLong(r);
-      console.log(`[chat] answered "${u.message.text.slice(0, 40)}" with ${replies.length} message(s)`);
+      const q = parseQuestion(u.message.text);
+      const shareable = !q.intents.some((k) => k === 'help' || k === 'unknown');
+      if (q.share && shareable) {
+        if (tg.channelConfigured()) {
+          for (const r of replies) await tg.toChannel(r.replace(/^<i>You asked at [^<]*<\/i>\n/, ''), null, true);
+          await tg.sendMessage('📣 Shared to the channel.');
+        } else await tg.sendMessage('No channel is set up (TELEGRAM_CHANNEL_ID), so nothing was shared.');
+      }
+      console.log(`[chat] answered "${u.message.text.slice(0, 40)}" with ${replies.length} message(s)${q.share && shareable ? ', shared' : ''}`);
     }
   } catch (e) {
     console.error('[chat] failed:', e.message);
   } finally {
     saveState(state);
   }
+}
+
+// After Asia, London and New York each close: that session's review, posted to the channel.
+async function sessionCloseReviews(state, all, summary) {
+  if (DRY || !tg.channelConfigured() || cfg.notify.sessionReviews === false) return;
+  state.sessionPosted ??= {};
+  const bars = all[cfg.instruments[0].name]?.['15m'];
+  if (!bars?.length) return;
+  const nowT = bars.at(-1).t + 900; // the close of the newest completed 15m candle
+  const list = sessionList(bars, cfg.sessions || SESSION_DEFAULTS, 3);
+  let ctx = null;
+  for (const def of cfg.sessions || SESSION_DEFAULTS) {
+    const last = [...list].reverse().find((o) => o.name === def.name && o.end <= nowT);
+    if (!last || state.sessionPosted[def.name] === last.end) continue;
+    const seen = state.sessionPosted[def.name] !== undefined;
+    state.sessionPosted[def.name] = last.end;
+    if (!seen || nowT - last.end > 3 * 3600) continue; // first sight or long ago: remember it, post from the next close
+    ctx ??= await chatContext(all, summary, [], true);
+    await tg.toChannel(sessionClosePost(def.name, ctx), null, true);
+    console.log(`[channel] posted the ${def.name} session review`);
+  }
+  saveState(state);
 }
 
 // the active-setup lines, as the check builds them (for --ask)
@@ -548,11 +579,12 @@ async function main() {
     if (DRY) console.log('\n' + text.replace(/<[^>]+>/g, ''));
     else await tg.sendMessage(text).then((m) => console.log(`[startup] sent to Telegram (message ${m?.message_id})`)).catch((e) => console.error('startup message failed:', e.message));
   }
-  // answer any questions sent to the bot since the last run
+  // answer any questions sent to the bot since the last run, and post any session that just closed
   await handleChat(state, all, summary);
+  await sessionCloseReviews(state, all, summary).catch((e) => console.error('[channel] session review failed:', e.message));
   if (has('--once') || has('--cron')) return;
   const loop = async () => {
-    try { const r = await cycle(state); await handleChat(state, r.all, r.summary); } catch (e) { console.error('cycle error:', e); }
+    try { const r = await cycle(state); await handleChat(state, r.all, r.summary); await sessionCloseReviews(state, r.all, r.summary); } catch (e) { console.error('cycle error:', e); }
     setTimeout(loop, msUntilNextCheck());
   };
   const wait = msUntilNextCheck();

@@ -103,7 +103,9 @@ To let others read the alerts without being able to ask the bot anything or see 
    `TELEGRAM_CHANNEL_ID` (and in `.env` if you run the bot on your Mac).
 
 Alerts, plan-void messages and the daily briefing are then copied to the channel, **without the Size line**.
-Replies to questions only go to your own chat. The bot posts only to the channel in that secret, so adding it to
+After Asia, London and New York each close, the bot also posts that session's review there (`notify.sessionReviews`).
+Replies to questions only go to your own chat, unless you add **share** ("/update share", "gold sessions share"):
+then the reply is copied to the channel too. The bot posts only to the channel in that secret, so adding it to
 any other channel does nothing.
 
 ## Free 5-minute timer (cron-job.org)

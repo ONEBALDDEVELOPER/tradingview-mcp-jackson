@@ -89,11 +89,11 @@ export function updatePart(inst, candles, summary, price, cfg) {
 }
 
 // "Review the sessions": the latest Asia, London and New York sessions.
-export function sessionsPart(inst, bars15, daily, price, defs) {
+export function sessionsPart(inst, bars15, daily, price, defs, only = null) {
   const name = inst.label || inst.name;
   if (!bars15?.length) return `<b>${html(name)}</b>: no data right now.`;
   const f = fmtFor(bars15.at(-1).c);
-  const rev = sessionReview(bars15, daily, price, f, defs);
+  const rev = sessionReview(bars15, daily, price, f, defs).filter((s) => !only || s.name === only);
   if (!rev.length) return `<b>${html(name)}</b>: no session data yet.`;
   const out = [`<b>${html(name)}</b>`];
   for (const s of rev) {

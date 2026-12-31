@@ -136,7 +136,8 @@
       "4h": false
     },
     "planVoid": true,
-    "dailyBriefing": true
+    "dailyBriefing": true,
+    "sessionReviews": true
   },
   "strategies": {
     "indication": {

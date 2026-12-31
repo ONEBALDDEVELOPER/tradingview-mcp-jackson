@@ -18,6 +18,8 @@ const INTENTS = [
   ['setups', /\/setups?|\bsetups?\b|\btrades?\b|\bsignals?\b|\balerts?\b/],
   ['help', /\/help|\/start|\bhelp\b|\bcommands?\b|what can you/],
 ];
+// "share", "post it", "send to the channel": the reply is copied to the read-only channel too
+const SHARE = /\bshare\b|\bpost\b|\bchannel\b|\bbroadcast\b/;
 const MARKETS = [
   ['XAUUSD', /\bgold\b|\bxau/],
   ['NAS100', /\bnas|\bnasdaq|\bnq\b|\bndx/],
@@ -29,7 +31,7 @@ export function parseQuestion(text) {
   const t = ` ${String(text || '').toLowerCase().replace(/@\w+/g, '')} `;
   const intents = INTENTS.filter(([, re]) => re.test(t)).map(([k]) => k);
   const markets = MARKETS.filter(([, re]) => re.test(t)).map(([k]) => k);
-  return { intents: intents.length ? [...new Set(intents)] : ['unknown'], markets };
+  return { intents: intents.length ? [...new Set(intents)] : ['unknown'], markets, share: SHARE.test(t) };
 }
 
 const HELP = [
@@ -40,8 +42,15 @@ const HELP = [
   '/setups: setups being tracked now',
   '',
   'Add a market to ask about one only, e.g. "gold update", "nasdaq sessions", "us30 daily".',
+  'Add "share" to copy the reply to the channel, e.g. "/update share" (position sizes are never shared).',
   'I check every 5 minutes, so the answer can take up to 5 minutes.',
 ].join('\n');
+
+// The review of one session that has just closed, for every market (posted to the channel automatically).
+export function sessionClosePost(name, ctx) {
+  const parts = ctx.cfg.instruments.map((i) => sessionsPart(i, ctx.bars15Long[i.name], ctx.all[i.name]?.['1d'], ctx.prices[i.name], ctx.cfg.sessions, name));
+  return `🕒 <b>${html(name)} session closed</b> · ${ctx.stamp}\n\n${parts.join('\n\n')}`;
+}
 
 // ctx = { cfg, all (candles per market), summary (active setups), prices, bars15Long, stamp }
 export function answer(text, ctx) {

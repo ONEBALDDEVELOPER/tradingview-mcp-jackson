@@ -59,10 +59,11 @@ export async function sendPhoto(png, caption, chatId = process.env.TELEGRAM_CHAT
 export const channelConfigured = () => Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHANNEL_ID);
 const forChannel = (text) => String(text).split('\n').filter((l) => !/^Size: /.test(l)).join('\n');
 
-export async function toChannel(text, png = null) {
+export async function toChannel(text, png = null, long = false) {
   if (!channelConfigured()) return;
   try {
     if (png) await sendPhoto(png, forChannel(text), process.env.TELEGRAM_CHANNEL_ID);
+    else if (long) await sendLong(forChannel(text), process.env.TELEGRAM_CHANNEL_ID);
     else await sendMessage(forChannel(text), process.env.TELEGRAM_CHANNEL_ID);
   } catch (e) {
     console.error('[channel] send failed:', e.message); // never holds up your own alerts
@@ -70,14 +71,14 @@ export async function toChannel(text, png = null) {
 }
 
 // Long text: Telegram allows 4096 characters a message, so split at blank lines.
-export async function sendLong(text) {
+export async function sendLong(text, chatId = process.env.TELEGRAM_CHAT_ID) {
   const parts = [];
   let cur = '';
   for (const block of text.split('\n\n')) {
     if (cur && (cur.length + block.length + 2) > 3900) { parts.push(cur); cur = block; } else cur = cur ? cur + '\n\n' + block : block;
   }
   if (cur) parts.push(cur);
-  for (const p of parts) await sendMessage(p);
+  for (const p of parts) await sendMessage(p, chatId);
 }
 
 // New messages sent to the bot since `offset` (and confirms the older ones to Telegram, so they come only once).
