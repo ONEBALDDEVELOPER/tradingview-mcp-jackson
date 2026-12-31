@@ -193,6 +193,21 @@ function htfBiasFor(tf, candles) {
   return b;
 }
 
+// One line per active setup. A trade shows its real entry, stop, target and how it stands now, and says so when
+// the bot never alerted it (it opened before the bot started, or its timeframe or strategy was muted or filtered).
+function setupLine(inst, tf, bars, s, state) {
+  const f = (p) => p.toFixed(decimalsFor(bars[bars.length - 1].c));
+  const head = `${s.side === 'BUY' ? '🟢' : '🔴'} ${inst.label || inst.name} ${tf}: ${SHORT[s.strat]} ${s.side} ${s.stageName}`;
+  if (s.stageName !== 'in trade' || !Number.isFinite(s.entry) || !Number.isFinite(s.stop)) return `${head} @ ${f(s.level)}`;
+  const eb = bars[s.idx?.entry];
+  const px = bars[bars.length - 1].c;
+  const risk = Math.abs(s.entry - s.stop);
+  const r = risk > 0 ? (s.side === 'SELL' ? s.entry - px : px - s.entry) / risk : NaN;
+  const since = eb ? ` since ${new Date(eb.t * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}` : '';
+  const alerted = eb && state?.sent?.includes(`${inst.name}|${tf}|${s.strat}|${s.side}|entry|${eb.t}`);
+  return `${head}${since} · entry ${f(s.entry)} · SL ${f(s.stop)} · TP ${f(s.target)}${Number.isFinite(r) ? ` · now ${r >= 0 ? '+' : ''}${r.toFixed(1)}R` : ''}${alerted ? '' : ' · no entry alert was sent'}`;
+}
+
 // A setup is identified by its level's bar. Once one of its stages was alerted, all later stages follow.
 const START_STAGES = ['line', 'warning', 'choch', 'sweep', 'armed', 'entry', 'indication', 'rearmed'];
 function passesHtfFilter(state, key, tf, ev, htfBias) {
@@ -254,7 +269,7 @@ async function cycle(state, { first = false } = {}) {
       const lastT = bars[bars.length - 1].t;
       const prev = state.lastBar[key];
       for (const s of [...a.ind.state.map((x) => ({ ...x, strat: 'indication' })), ...a.cont.state.map((x) => ({ ...x, strat: 'continuation' }))]) {
-        if (s.stage > 0) summary.push(`${s.side === 'BUY' ? '🟢' : '🔴'} ${inst.label || inst.name} ${tf}: ${SHORT[s.strat]} ${s.side} ${s.stageName} @ ${s.level.toFixed(decimalsFor(bars[bars.length - 1].c))}`);
+        if (s.stage > 0) summary.push(setupLine(inst, tf, bars, s, state));
       }
       if (prev === undefined || first) {
         state.lastBar[key] = prev ?? lastT; // first sight of this series: don't replay history
@@ -379,13 +394,14 @@ async function handleChat(state, all, summary) {
 // the active-setup lines, as the check builds them (for --ask)
 function activeSummary(all) {
   const out = [];
+  const state = loadState();
   for (const inst of cfg.instruments) {
     for (const tf of cfg.timeframes) {
       const bars = all[inst.name]?.[tf];
       if (!bars || bars.length < 60) continue;
       const a = analyse(bars, tf, inst);
       for (const s of [...a.ind.state.map((x) => ({ ...x, strat: 'indication' })), ...a.cont.state.map((x) => ({ ...x, strat: 'continuation' }))]) {
-        if (s.stage > 0) out.push(`${s.side === 'BUY' ? '🟢' : '🔴'} ${inst.label || inst.name} ${tf}: ${SHORT[s.strat]} ${s.side} ${s.stageName} @ ${s.level.toFixed(decimalsFor(bars[bars.length - 1].c))}`);
+        if (s.stage > 0) out.push(setupLine(inst, tf, bars, s, state));
       }
     }
   }
