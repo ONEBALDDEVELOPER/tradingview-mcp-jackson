@@ -57,7 +57,8 @@ const TEXT = {
     entry: (e, f) => `ENTRY${e.swept ? '' : ' (no sweep)'}. Price closed through the indication level ${f(e.level)}.`,
     invalidated: (e, f) => `INVALIDATED. Closed ${e.side === 'SELL' ? 'above' : 'below'} the protected level ${f(e.protected)}.`,
     expired: () => `EXPIRED. Too many bars since the CHoCH.`,
-    stop: (e, f) => `STOP hit at ${f(e.stop)}.`,
+    stop: (e, f) => (e.be ? `Break-even STOP hit at ${f(e.stop)} (0R, before spread).` : `STOP hit at ${f(e.stop)}.`),
+    breakeven: (e, f) => `Stop moved to BREAK-EVEN at ${f(e.stop)} (the entry): the trade reached +${e.beAt}R. Target ${f(e.target)} unchanged; it can no longer lose.`,
     rearmed: (e, f) => `Structure intact (no close beyond ${f(e.protected)}): setup RE-ARMED, waiting for price back at ${f(e.level)}.`,
     target: (e, f) => `TARGET hit at ${f(e.target)}.`,
     time_exit: () => `Time exit (max bars in trade).`,
@@ -69,7 +70,8 @@ const TEXT = {
     entry: (e, f) => `ENTRY at ${f(e.entry)}.`,
     invalidated: (e, f) => `INVALIDATED. Closed ${e.side === 'BUY' ? 'below' : 'above'} the protected level ${f(e.protected)}.`,
     expired: () => `EXPIRED. Too many bars since the break.`,
-    stop: (e, f) => `STOP hit at ${f(e.stop)}.`,
+    stop: (e, f) => (e.be ? `Break-even STOP hit at ${f(e.stop)} (0R, before spread).` : `STOP hit at ${f(e.stop)}.`),
+    breakeven: (e, f) => `Stop moved to BREAK-EVEN at ${f(e.stop)} (the entry): the trade reached +${e.beAt}R. Target ${f(e.target)} unchanged; it can no longer lose.`,
     target: (e, f) => `TARGET hit at ${f(e.target)}.`,
     time_exit: () => `Time exit (max bars in trade).`,
     skipped: () => `Skipped: stop distance outside the min/max risk.`,
@@ -229,6 +231,8 @@ function passesHtfFilter(state, key, tf, ev, htfBias) {
     const lg = legContext(pb, ev.side, ext);
     pass = !cfg.notify.htfFilter?.[tf] || Boolean(lg && !lg.void && (rev ? lg.nearLegEnd : lg.main === true));
   }
+  // a trade the bot never alerted (it opened before the bot started): still send its exit, with a note
+  if (!known && !cfg.notify.htfFilter?.[tf] && ['stop', 'target', 'time_exit', 'breakeven'].includes(ev.type)) return true;
   if (pass && !known) { state.setups.push(setupId); state.setups = state.setups.slice(-500); }
   return pass;
 }
@@ -294,7 +298,7 @@ async function cycle(state, { first = false } = {}) {
           const alert = await buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, candles);
           // an exit of a trade whose entry you never got (opened before the bot started, or muted then): say so
           const eb = bars[ev.idx?.entry];
-          if (['stop', 'target', 'time_exit'].includes(ev.type) && eb && !state.sent.includes(`${key}|${ev.strategy}|${ev.side}|entry|${eb.t}`)) {
+          if (['stop', 'target', 'time_exit', 'breakeven'].includes(ev.type) && eb && !state.sent.includes(`${key}|${ev.strategy}|${ev.side}|entry|${eb.t}`)) {
             alert.caption = alert.caption.replace('\n', `\n<i>No entry alert was sent for this trade (entry ${utc(eb.t)}).</i>\n`);
           }
           await deliver(alert, `${inst.name}_${tf}_${ev.strategy}_${ev.side}_${ev.type}_${ev.t}`);

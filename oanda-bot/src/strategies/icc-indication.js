@@ -3,6 +3,8 @@
 //         The correction sweeps the LH. Entry = sell stop at the level once price is back above it.
 //         Stop = beyond the highest correction high + buffer. Target = rr x the stop distance.
 //         A close above the protected high, or too many bars since the CHoCH, cancels the setup.
+//         Optional break-even (beAtR > 0): once the trade has gone beAtR x the stop distance in profit, the stop moves
+//         to the entry (from the next candle). A break-even stop-out does not re-arm the setup.
 //   BUY: exact mirror. Each side runs in "sell space": buy series are negated, real price = sgn * space price.
 import { atr as atrFn, pivotHigh, pivotLow, addPivot, swingLenFor } from '../indicators.js';
 
@@ -43,6 +45,7 @@ function step(S, x, i, L, atrV, p, enable, allowNew) {
       const sNew = S.maxHi + p.stopBuf * atrV;
       if (sNew > S.pStop) { S.pStop = sNew; S.tgt = S.lvl - p.rr * (S.pStop - S.lvl); }
     }
+    S.be = false; S.risk0 = S.pStop - S.lvl;
     ev.push('entry');
   }
   S.pending = false;
@@ -101,11 +104,13 @@ function step(S, x, i, L, atrV, p, enable, allowNew) {
     if (hitSl || hitTp || timeUp) {
       ev.push(hitSl ? 'stop' : hitTp ? 'target' : 'time_exit');
       S.exit = { stop: S.pStop, target: S.tgt, entryBar: S.eBar };
-      const rearmNow = p.rearm && hitSl && cl[i] <= S.protP && i - S.cBar <= p.expireBars;
+      const rearmNow = p.rearm && hitSl && !S.be && cl[i] <= S.protP && i - S.cBar <= p.expireBars;
       if (rearmNow) {
         S.st = 2; S.maxHi = Math.max(S.maxHi, hi[i]); S.projStop = NaN; S.projTgt = NaN;
         ev.push('rearmed');
       } else S.st = 0;
+    } else if (p.beAtR > 0 && !S.be && S.lvl - lo[i] >= p.beAtR * S.risk0) {
+      S.pStop = S.lvl; S.be = true; S.beAt = p.beAtR; ev.push('breakeven');
     }
   } else if (S.st === 1) {
     if (cl[i] > S.protP) { S.st = 0; ev.push('invalidated'); }
@@ -148,6 +153,7 @@ function snapshot(S) {
     stop: s * (inTrade || S.pending ? S.pStop : S.projStop),
     target: s * (inTrade || S.pending ? S.tgt : S.projTgt),
     swept: S.swept,
+    be: Boolean(S.be), beAt: S.beAt,
     idx: { level: S.lvlI, protected: S.protI, liquidity: S.lhI, warning: S.warnI, choch: S.chochI, sweep: S.sweepI, entry: S.eBar },
     swings: S.swings.map((q) => ({ i: q.i, p: s * q.p, isHigh: (q.typ === 1) === (s > 0) })),
   };

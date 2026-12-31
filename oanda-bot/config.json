@@ -19,6 +19,10 @@
             "15m": 80,
             "1h": 0,
             "4h": 0
+          },
+          "beAtRByTf": {
+            "_comment": "Break-even: at +2R the stop moves to the entry (gold 4H only). node backtest.js XAUUSD 4h --bars 5000, 2026-12-31: +21R vs +22R without, worst drawdown -4R vs -7R.",
+            "4h": 2
           }
         },
         "continuation": {
@@ -31,6 +35,10 @@
             "15m": 10,
             "1h": 10,
             "4h": 0
+          },
+          "beAtRByTf": {
+            "_comment": "Break-even: at +4R the stop moves to the entry (gold 4H only). node backtest.js XAUUSD 4h --bars 5000, 2026-12-31: +37R vs +36R without, worst drawdown -5R vs -6R. At 1R-3R it lost 5-22R: closing at 0R freed the strategy for extra losing trades.",
+            "4h": 4
           }
         }
       }
@@ -93,6 +101,7 @@
       "expired",
       "stop",
       "target",
+      "breakeven",
       "time_exit",
       "rearmed"
     ],
@@ -105,6 +114,7 @@
       "expired",
       "stop",
       "target",
+      "breakeven",
       "time_exit",
       "skipped"
     ],
@@ -117,6 +127,7 @@
       "invalidated",
       "stop",
       "target",
+      "breakeven",
       "indication",
       "rearmed"
     ],

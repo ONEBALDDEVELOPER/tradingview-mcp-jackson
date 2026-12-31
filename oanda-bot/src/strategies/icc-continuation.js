@@ -3,6 +3,8 @@
 //         Entry "On the break" (default): at the breaking candle's close. "On the retest of the line": limit at the line.
 //         Stop = below the protected HL's wick (+ buffer). Target = rr x the stop distance.
 //         Invalid on a close below the protected HL, or after expireBars.
+//         Optional break-even (beAtR > 0): once the trade has gone beAtR x the stop distance in profit, the stop moves
+//         to the entry (from the next candle).
 //   SELL: mirror. Buy side uses real prices ("up space"), sell side uses negated prices. Real = sgn * space.
 import { atr as atrFn, pivotHigh, pivotLow, addPivot, swingLenFor } from '../indicators.js';
 
@@ -84,7 +86,7 @@ function step(S, x, i, L, atrRaw, p, enable, allowNew) {
           const okB = rB >= p.minRiskAtr * atrv && (p.maxRiskAtr === 0 || rB <= p.maxRiskAtr * atrv);
           if (okB) {
             S.st = 3; ev.push('entry');
-            S.eBar = i; S.entP = cl[i]; S.stopS = sB; S.tgtS = cl[i] + p.rr * rB;
+            S.eBar = i; S.entP = cl[i]; S.stopS = sB; S.tgtS = cl[i] + p.rr * rB; S.be = false; S.risk0 = rB;
           } else { S.st = 0; ev.push('skipped'); }
         }
       }
@@ -102,7 +104,7 @@ function step(S, x, i, L, atrRaw, p, enable, allowNew) {
       const riskOk = rS >= p.minRiskAtr * atrv && (p.maxRiskAtr === 0 || rS <= p.maxRiskAtr * atrv);
       if (riskOk) {
         S.st = 3; ev.push('entry');
-        S.eBar = i; S.entP = S.lvl; S.stopS = sS; S.tgtS = S.lvl + p.rr * rS;
+        S.eBar = i; S.entP = S.lvl; S.stopS = sS; S.tgtS = S.lvl + p.rr * rS; S.be = false; S.risk0 = rS;
         if (loW[i] <= S.stopS) { ev.push('stop'); S.st = 0; }
       } else { ev.push('skipped'); S.st = 0; }
     } else if (cl[i] < S.protP) { ev.push('invalidated'); S.st = 0; }
@@ -116,6 +118,9 @@ function step(S, x, i, L, atrRaw, p, enable, allowNew) {
       else if (p.holdBars > 0 && i - S.eBar >= p.holdBars) ex = 'time_exit';
     }
     if (ex) { ev.push(ex); S.st = 0; }
+    else if (i > S.eBar && p.beAtR > 0 && !S.be && hiW[i] - S.entP >= p.beAtR * S.risk0) {
+      S.stopS = S.entP; S.be = true; S.beAt = p.beAtR; ev.push('breakeven');
+    }
   }
   return ev;
 }
@@ -132,6 +137,7 @@ function snapshot(S) {
     entry: s * (isNaN(S.entP) ? S.lvl : S.entP),
     stop: s * S.stopS,
     target: s * S.tgtS,
+    be: Boolean(S.be), beAt: S.beAt,
     idx: { level: S.refI, protected: S.protI, indication: S.bBar, entry: S.eBar },
     swings: S.swings.map((q) => ({ i: q.i, p: s * q.p, isHigh: (q.typ === 1) === (s > 0) })),
   };
