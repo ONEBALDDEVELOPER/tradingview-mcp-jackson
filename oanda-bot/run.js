@@ -501,6 +501,10 @@ async function testTelegram() {
   const alert = await buildAlert(inst, tf, bars, ev, a, htfBiasFor(tf, candles), NaN, candles);
   await tg.sendPhoto(alert.png, '🧪 <b>TEST</b> (latest historical signal)\n' + alert.caption);
   console.log('Sent a test alert to Telegram.');
+  if (tg.channelConfigured()) {
+    await tg.toChannel('🧪 <b>TEST</b> (latest historical signal; alerts in this channel leave out the position size)\n' + alert.caption, alert.png);
+    console.log('Sent a test alert to the channel.');
+  } else console.log('No TELEGRAM_CHANNEL_ID set: nothing sent to a channel.');
 }
 
 async function checkSetup() {
