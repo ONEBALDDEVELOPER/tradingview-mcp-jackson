@@ -170,7 +170,7 @@ async function buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, candles) {
     if (take) lines.splice(lines.length - 2, 0, '', `🧠 <b>Claude</b>\n${tg.html(take)}`);
   }
   const caption = lines.join('\n');
-  return { caption, png, checklist: cl };
+  return { caption, png, checklist: cl, skip };
 }
 
 async function deliver(alert, fileTag) {
@@ -214,8 +214,10 @@ function setupLine(inst, tf, bars, s, state) {
   const risk = Math.abs(s.entry - s.stop);
   const r = risk > 0 ? (s.side === 'SELL' ? s.entry - px : px - s.entry) / risk : NaN;
   const since = eb ? ` since ${new Date(eb.t * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}` : '';
-  const alerted = eb && state?.sent?.includes(`${inst.name}|${tf}|${s.strat}|${s.side}|entry|${eb.t}`);
-  return `${head}${since} · entry ${f(s.entry)} · SL ${f(s.stop)} · TP ${f(s.target)}${Number.isFinite(r) ? ` · now ${r >= 0 ? '+' : ''}${r.toFixed(1)}R` : ''}${alerted ? '' : ' · no entry alert was sent'}`;
+  const entryId = eb && `${inst.name}|${tf}|${s.strat}|${s.side}|entry|${eb.t}`;
+  const alerted = eb && state?.sent?.includes(entryId);
+  const skipped = eb && state?.skipped?.includes(entryId);
+  return `${head}${skipped ? ' (⛔ skipped)' : ''}${since} · entry ${f(s.entry)} · SL ${f(s.stop)} · TP ${f(s.target)}${Number.isFinite(r) ? ` · now ${r >= 0 ? '+' : ''}${r.toFixed(1)}R` : ''}${alerted ? '' : ' · no entry alert was sent'}`;
 }
 
 // A setup is identified by its level's bar. Once one of its stages was alerted, all later stages follow.
@@ -302,11 +304,16 @@ async function cycle(state, { first = false } = {}) {
           const alert = await buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, candles);
           // an exit of a trade whose entry you never got (opened before the bot started, or muted then): say so
           const eb = bars[ev.idx?.entry];
-          if (['stop', 'target', 'time_exit', 'breakeven'].includes(ev.type) && eb && !state.sent.includes(`${key}|${ev.strategy}|${ev.side}|entry|${eb.t}`)) {
+          const entryId = eb && `${key}|${ev.strategy}|${ev.side}|entry|${eb.t}`;
+          if (['stop', 'target', 'time_exit', 'breakeven'].includes(ev.type) && eb && !state.sent.includes(entryId)) {
             alert.caption = alert.caption.replace('\n', `\n<i>No entry alert was sent for this trade (entry ${utc(eb.t)}).</i>\n`);
+          } else if (['stop', 'target', 'time_exit', 'breakeven'].includes(ev.type) && state.skipped?.includes(entryId)) {
+            // the entry alert said SKIP: its result is for reference only
+            alert.caption = alert.caption.replace('\n', `\n⛔ <i>Skipped trade: its entry (${utc(eb.t)}) was marked SKIP. Result for reference only.</i>\n`);
           }
           await deliver(alert, `${inst.name}_${tf}_${ev.strategy}_${ev.side}_${ev.type}_${ev.t}`);
           state.sent.push(id);
+          if (alert.skip) { state.skipped = [...(state.skipped || []), id].slice(-300); }
           console.log(`[sent] ${id}`);
         } catch (e) {
           ok = false;
