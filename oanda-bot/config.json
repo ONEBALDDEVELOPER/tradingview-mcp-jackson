@@ -101,6 +101,13 @@
     "accountCurrency": "USD",
     "_note": "accountBalance/accountCurrency are only used when no OANDA account is configured (or for Deriv instruments)."
   },
+  "reminders": [
+    {
+      "id": "swing-compare-2027-02",
+      "at": "2027-02-01T09:00:00Z",
+      "text": "Rerun the 3 vs 4-candle swing comparison for the ICC Reversal on gold 1H and US30 1H. 4 candles was set on 1 Jan 2027 as a trial (swingLtfByTf in config.json). Ask Claude: rerun the 3 vs 4-candle swing backtest on gold and US30 1H, split in halves, including January. If 4 no longer beats 3, remove the two swingLtfByTf entries."
+    }
+  ],
   "notify": {
     "_comment": "Which stages go to Telegram. 'photo' stages send a chart image; the others send a short text.",
     "indication": [

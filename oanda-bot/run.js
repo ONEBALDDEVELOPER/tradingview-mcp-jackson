@@ -427,6 +427,23 @@ async function handleChat(state, all, summary) {
   }
 }
 
+// One-off reminders from config.json ("reminders": [{ id, at, text }]), sent once to the private chat only,
+// on the first run after `at` (skipped if more than 7 days late, so a lost state cache can't resend old ones).
+async function sendReminders(state) {
+  const now = Date.now() / 1000;
+  state.remindersSent ??= {};
+  for (const r of cfg.reminders || []) {
+    const at = Date.parse(r.at) / 1000;
+    if (!r.id || !Number.isFinite(at) || now < at || now - at > 7 * 86400 || state.remindersSent[r.id]) continue;
+    const text = `⏰ <b>Reminder</b>\n${r.text}`;
+    if (DRY) { console.log('\n' + text.replace(/<[^>]+>/g, '')); continue; }
+    await tg.sendMessage(text);
+    state.remindersSent[r.id] = Math.round(now);
+    saveState(state);
+    console.log(`[reminder] sent ${r.id}`);
+  }
+}
+
 // After Asia, London and New York each close: that session's review, posted to the channel.
 async function sessionCloseReviews(state, all, summary) {
   if (DRY || !tg.channelConfigured() || cfg.notify.sessionReviews === false) return;
@@ -586,9 +603,10 @@ async function main() {
   // answer any questions sent to the bot since the last run, and post any session that just closed
   await handleChat(state, all, summary);
   await sessionCloseReviews(state, all, summary).catch((e) => console.error('[channel] session review failed:', e.message));
+  await sendReminders(state).catch((e) => console.error('[reminder] failed:', e.message));
   if (has('--once') || has('--cron')) return;
   const loop = async () => {
-    try { const r = await cycle(state); await handleChat(state, r.all, r.summary); await sessionCloseReviews(state, r.all, r.summary); } catch (e) { console.error('cycle error:', e); }
+    try { const r = await cycle(state); await handleChat(state, r.all, r.summary); await sessionCloseReviews(state, r.all, r.summary); await sendReminders(state); } catch (e) { console.error('cycle error:', e); }
     setTimeout(loop, msUntilNextCheck());
   };
   const wait = msUntilNextCheck();
