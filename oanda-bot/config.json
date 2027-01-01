@@ -20,6 +20,10 @@
             "1h": 0,
             "4h": 0
           },
+          "swingLtfByTf": {
+            "_comment": "4-candle swings on the 1H (3 elsewhere below 4H). Backtest 2027-01-01, 5000 candles, split in halves: +10.0R/+4.0R vs +5.0R/0.0R with 3.",
+            "1h": 4
+          },
           "beAtRByTf": {
             "_comment": "Break-even: at +2R the stop moves to the entry (gold 4H only). node backtest.js XAUUSD 4h --bars 5000, 2026-12-31: +21R vs +22R without, worst drawdown -4R vs -7R.",
             "4h": 2
@@ -60,6 +64,14 @@
       "feed": "oanda",
       "oanda": "US30_USD",
       "deriv": "OTC_DJI",
+      "overrides": {
+        "indication": {
+          "swingLtfByTf": {
+            "_comment": "4-candle swings on the 1H. Backtest 2027-01-01, 5000 candles, split in halves: +6.3R/+28.0R vs +0.7R/+8.7R with 3.",
+            "1h": 4
+          }
+        }
+      },
       "mute": {
         "_comment": "1H only: 15m and 4H lost in the backtest of 2026-12-30 (1H reversal +9.5R, breakthrough +13.4R).",
         "indication": [

@@ -6,6 +6,11 @@
 //   FVG               an unfilled fair value gap on the same or the parent timeframe: bearish gap for a failed HH,
 //                     bullish gap for a failed LL (3-candle gap, at least 0.1 ATR, not yet traded through)
 //   Resistance / Support   a daily S/R level (src/levels.js) at the failed swing
+// Fibonacci POI (the user's method): the range is the last swing high and swing low of the user's "Pivots HL"
+// indicator (wick pivots, 5 candles each side) confirmed before the failed swing formed; 0 = the high, 1 = the low.
+// Sell POI = 0.236-0.382, buy POI = 0.618-0.786. A refusal = a close through the protected swing. After a refusal, a flip = price comes back
+// into the POI from the other side within 30 candles and holds it (no close through the far side for 10 candles)
+// and then goes on past the refusal move's extreme.
 // The failed-swing zone runs from the failed swing (LH / HL) to the protected swing (HH / LL), widened by 0.25 ATR.
 // Results are in R before spread, counting every trade each setup produced (re-arms included).
 //   node study-failed.js [INSTRUMENT ...] [--bars 5000]
@@ -60,6 +65,22 @@ function fvgs(bars, lookback = 300) {
 }
 
 const overlaps = (a, lo, hi) => a.lo <= hi && lo <= a.hi;
+const PIV = 5; // the user's Pivots HL: 5 left / 5 right, on wicks
+function wickPivots(bars) {
+  const H = bars.map((b) => b.h), L = bars.map((b) => b.l), hs = [], ls = [];
+  for (let i = 0; i < bars.length; i++) {
+    const c = i - PIV;
+    if (c - PIV < 0) continue;
+    let isH = true, isL = true;
+    for (let k = 1; k <= PIV; k++) {
+      if (!(H[c - k] < H[c]) || H[c + k] > H[c]) isH = false;
+      if (!(L[c - k] > L[c]) || L[c + k] < L[c]) isL = false;
+    }
+    if (isH) hs.push({ c, p: H[c] });
+    if (isL) ls.push({ c, p: L[c] });
+  }
+  return { hs, ls };
+}
 const AREAS = ['Supply/Demand', 'POI (parent zone)', 'FVG', 'Daily S/R', 'None of these'];
 
 const lines = [];
@@ -89,6 +110,7 @@ for (const inst of insts) {
       tradesBy.get(key).push(R);
       open = null;
     }
+    const piv = wickPivots(bars);
     const seen = new Set();
     const rows = [];
     for (const w of ev.filter((e) => e.type === 'warning')) {
@@ -114,8 +136,39 @@ for (const inst of insts) {
       // everything the setup did after the warning (a CHoCH can come on the same candle)
       const later = ev.filter((e) => e !== w && e.t >= w.t && e.type !== 'warning' && e.side === w.side && e.idx?.level === w.idx?.level).map((e) => e.type);
       const R = tradesBy.get(key) || [];
+      // the Fib range from the user's 5/5 pivots confirmed before the failed swing, and where the failed swing sat in it
+      const fsBar = w.idx?.liquidity;
+      const lastH = [...piv.hs].reverse().find((q) => q.c < fsBar && q.c + PIV <= fsBar);
+      const lastL = [...piv.ls].reverse().find((q) => q.c < fsBar && q.c + PIV <= fsBar);
+      const top = lastH?.p, bot = lastL?.p, rng = top - bot;
+      const pos = rng > 0 ? (top - w.liquidity) / rng : NaN; // 0 = the high, 1 = the low (as the user draws it)
+      const inBand = (a, b) => pos >= a && pos <= b;
+      const zone = !Number.isFinite(pos) ? 'n/a'
+        : sell ? (pos < 0 ? 'above the range' : pos < 0.236 ? '0-0.236' : inBand(0.236, 0.382) ? 'POI' : pos <= 0.5 ? '0.382-0.5' : 'below 0.5')
+        : (pos > 1 ? 'below the range' : pos > 0.786 ? '0.786-1' : inBand(0.618, 0.786) ? 'POI' : pos >= 0.5 ? '0.5-0.618' : 'above 0.5');
+      const poiLo = sell ? top - 0.382 * rng : top - 0.786 * rng, poiHi = sell ? top - 0.236 * rng : top - 0.618 * rng;
+      const inv = ev.find((e) => e.type === 'invalidated' && e.t >= w.t && e.side === w.side && e.idx?.level === w.idx?.level);
+      let flip = null;
+      if (inv) {
+        flip = { touched: false, held: false };
+        const j = inv.bar;
+        let ext = sell ? bars[j].h : bars[j].l;
+        for (let k = j + 1; k < Math.min(bars.length, j + 31); k++) {
+          const touch = sell ? bars[k].l <= poiHi : bars[k].h >= poiLo;
+          if (!touch) { ext = sell ? Math.max(ext, bars[k].h) : Math.min(ext, bars[k].l); continue; }
+          flip.touched = true;
+          let broke = false, beyond = false;
+          for (let m = k; m < Math.min(bars.length, k + 11); m++) {
+            if (sell ? bars[m].c < poiLo : bars[m].c > poiHi) { broke = true; break; }
+          }
+          for (let m = k; m < Math.min(bars.length, k + 31) && !broke; m++) if (sell ? bars[m].h > ext : bars[m].l < ext) { beyond = true; break; }
+          flip.held = !broke && beyond;
+          break;
+        }
+      }
       rows.push({
         sell, tags, choch: later.includes('choch'), sweep: later.includes('sweep'), armed: later.includes('armed'), entered: R.length > 0, R,
+        zone, refused: Boolean(inv), flip,
         wins: R.filter((x) => x > 0.15).length, flat: R.filter((x) => Math.abs(x) <= 0.15).length, losses: R.filter((x) => x < -0.15).length,
         withDaily: db && (sell ? db.bias === 'bearish' : db.bias === 'bullish'),
       });
@@ -146,12 +199,37 @@ for (const inst of insts) {
       F.tr += tr.length; F.w += w; F.l += l; F.tot += tot;
     }
     for (const r of rows) {
+      const Z = (grand[`fib|${tf}|${r.zone}`] ??= { n: 0, choch: 0, traded: 0, tr: [], refused: 0, touched: 0, held: 0 });
+      Z.n++; Z.choch += r.choch; Z.traded += r.entered; Z.tr.push(...r.R); Z.refused += r.refused;
+      if (r.flip) { Z.touched += r.flip.touched; Z.held += r.flip.held; }
+      const Z2 = (grand[`fibs|${tf}|${r.sell ? 'S' : 'B'}|${r.zone}`] ??= { n: 0, choch: 0, traded: 0, tr: [], refused: 0, touched: 0, held: 0 });
+      Z2.n++; Z2.choch += r.choch; Z2.traded += r.entered; Z2.tr.push(...r.R); Z2.refused += r.refused;
+      if (r.flip) { Z2.touched += r.flip.touched; Z2.held += r.flip.held; }
+      const M = (grand[`fibm|${inst.name}|${tf}|${r.zone === 'POI'}`] ??= { n: 0, tr: [], refused: 0, held: 0 });
+      M.n++; M.tr.push(...r.R); M.refused += r.refused; if (r.flip) M.held += r.flip.held;
       for (const ar of [...r.tags, 'ALL']) {
         const g = (grand[`${tf}|${ar}`] ??= { n: 0, tr: [] });
         g.n++; g.tr.push(...r.R);
       }
     }
   }
+}
+say();
+say('Fibonacci POI on the Pivots HL 5/5 range (0 = swing high, 1 = swing low), all markets together:');
+const ZS = { S: ['above the range', '0-0.236', 'POI', '0.382-0.5', 'below 0.5'], B: ['below the range', '0.786-1', 'POI', '0.5-0.618', 'above 0.5'] };
+for (const tf of cfg.timeframes) for (const sd of ['S', 'B']) for (const z0 of ZS[sd]) {
+  const Z = grand[`fibs|${tf}|${sd}|${z0}`];
+  const z = `${sd === 'S' ? 'failed HH' : 'failed LL'} ${z0 === 'POI' ? (sd === 'S' ? 'SELL POI 0.236-0.382' : 'BUY POI 0.618-0.786') : z0}`;
+  if (!Z) continue;
+  const tot = Z.tr.reduce((x, y) => x + y, 0), pc = (x, n = Z.n) => `${Math.round((100 * x) / (n || 1))}%`;
+  say(`  ${tf.toUpperCase().padEnd(4)} ${z.padEnd(31)} ${String(Z.n).padStart(3)} setups · CHoCH ${pc(Z.choch).padStart(4)} · traded ${pc(Z.traded).padStart(4)} · ${String(Z.tr.length).padStart(3)} trades win ${pc(Z.tr.filter((x) => x > 0).length, Z.tr.length).padStart(4)} ${((tot >= 0 ? '+' : '') + tot.toFixed(1)).padStart(6)}R · refused ${pc(Z.refused).padStart(4)} → came back ${Z.touched}/${Z.refused}, flipped and held ${Z.held}`);
+}
+say();
+say('Fibonacci POI by market (in the POI vs not):');
+for (const inst of insts) for (const tf of cfg.timeframes) {
+  const a = grand[`fibm|${inst.name}|${tf}|true`], b = grand[`fibm|${inst.name}|${tf}|false`];
+  const f = (M) => { if (!M) return '-'; const t = M.tr.reduce((x, y) => x + y, 0); return `${M.n} setups, ${M.tr.length} trades ${(t >= 0 ? '+' : '') + t.toFixed(1)}R, refused ${M.refused} (flipped ${M.held})`; };
+  say(`  ${(inst.name + ' ' + tf.toUpperCase()).padEnd(11)} in POI: ${f(a).padEnd(46)} not: ${f(b)}`);
 }
 say();
 say('Funnel, all markets together:');
