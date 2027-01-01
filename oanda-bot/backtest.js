@@ -135,7 +135,7 @@ for (const inst of instruments) {
         const rule = {};
         for (const [name, m] of RULES) {
           const ls = lines.filter(m);
-          if (ls.length) rule[name] = ls.some((l) => l.ok === 'info') ? (ls.some((l) => l.swept) ? 'pass' : 'caution')
+          if (ls.length) rule[name] = ls.some((l) => l.ok === 'info') ? (ls.some((l) => l.pass ?? l.swept) ? 'pass' : 'caution')
             : ls.every((l) => l.ok === true) ? 'pass' : ls.some((l) => l.ok === false) ? 'fail' : 'caution';
         }
         rule['No conflict'] ??= 'pass'; // the checklist only adds a line when there IS a conflict

@@ -129,7 +129,13 @@ export function buildChecklist(ev, ctx) {
     const past = (ev.side === 'BUY' ? lastClose - ev.level : ev.level - lastClose) / a;
     const dist = Math.abs(past);
     if (past < 0) lines.push({ ok: true, text: `Price ${dist.toFixed(1)} ATR ${ev.side === 'BUY' ? 'below' : 'above'} the level: not chasing (waiting for the close through it)` });
-    else {
+    else if (ev.strategy === 'indication') {
+      // reversals: information only. Backtest 2027-01-01 (all markets): entries that closed more than 0.5 ATR past
+      // the level made +93.2R over 105 trades, the rest +7.6R over 158; the stop order fills at the level anyway
+      const near = dist <= cfg.chaseAtr;
+      lines.push({ ok: 'info', pass: near, text: near ? `Price ${dist.toFixed(1)} ATR from the level`
+        : `Price ${dist.toFixed(1)} ATR from the level (a strong close; the stop order fills at the level)` });
+    } else {
       const ok = dist <= cfg.chaseAtr;
       lines.push({ ok, text: ok ? `Price ${dist.toFixed(1)} ATR from the level: not chasing`
         : `Price ${dist.toFixed(1)} ATR from the level: don't chase, wait for the retest` });
