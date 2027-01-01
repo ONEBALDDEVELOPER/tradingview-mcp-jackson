@@ -64,9 +64,10 @@ export function buildChecklist(ev, ctx) {
       else if (lg.main === false) lines.push({ ok: null, text: `Early: ${T(pTf)} still ${pb.bias}. Confirmation = ${closeWord}` });
       else lines.push({ ok: null, text: `Early: ${T(pTf)} has no clear trend. Confirmation = ${closeWord}` });
     }
-    // reversals: main/pullback leg and confirmed/early are information (backtest 2027-01-01, all markets: pullback-leg
-    // and early reversals did better, +91.9R over 169 trades vs +15.9R over 87 on the main leg); plan void still fails
-    if (rev) for (let k = legFrom; k < lines.length; k++) if (lines[k].ok !== false) lines[k] = { ok: 'info', pass: lines[k].ok === true, text: lines[k].text };
+    // main/pullback leg and confirmed/early are information on both strategies (backtest 2027-01-01, all markets:
+    // pullback-leg reversals +91.9R over 169 trades vs +15.9R over 87 on the main leg; breakthroughs +54.9R over 352
+    // vs +37.7R over 480). Plan void and, for breakthroughs, "against the parent's leg" (-12.2R over 129) still fail
+    for (let k = legFrom; k < lines.length; k++) if (lines[k].ok !== false) lines[k] = { ok: 'info', pass: lines[k].ok === true, text: lines[k].text };
     if (rev) {
       // a reversal belongs at a turn of the parent's swings
       const top = ev.side === 'SELL';
@@ -162,7 +163,8 @@ export function buildChecklist(ev, ctx) {
 
   // 8. Conflict with the other strategy
   if (other && other.stage > 0 && other.side !== ev.side) {
-    lines.push({ ok: false, text: `Conflict: ${other.strategyName} has an active ${other.side} setup (${other.stageName})` });
+    // a fail on reversals; information on breakthroughs (backtest 2027-01-01: +0.08R a trade with a conflict vs +0.09R without)
+    lines.push({ ok: rev ? false : 'info', pass: false, text: `Conflict: ${other.strategyName} has an active ${other.side} setup (${other.stageName})` });
   }
 
   const fails = lines.filter((l) => l.ok === false).length;
