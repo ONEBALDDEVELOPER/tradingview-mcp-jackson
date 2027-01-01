@@ -33,6 +33,7 @@ export function buildChecklist(ev, ctx) {
     const ext = rev ? (ev.side === 'SELL' ? Math.max(ev.liquidity, ev.protected) : Math.min(ev.liquidity, ev.protected)) : ev.protected;
     const lg = legContext(pb, ev.side, ext) || { main: null, atExtreme: false, void: false, roomLevel: NaN };
     const trend = pb.bias === 'bearish' ? 'downtrend' : 'uptrend';
+    const legFrom = lines.length;
     // which leg of the parent this trade rides
     if (lg.void) {
       lines.push({ ok: false, text: `Plan void: ${T(pTf)} closed ${pb.bias === 'bearish' ? 'above its LH' : 'below its HL'} ${fmt(pb.protected)}` });
@@ -63,12 +64,16 @@ export function buildChecklist(ev, ctx) {
       else if (lg.main === false) lines.push({ ok: null, text: `Early: ${T(pTf)} still ${pb.bias}. Confirmation = ${closeWord}` });
       else lines.push({ ok: null, text: `Early: ${T(pTf)} has no clear trend. Confirmation = ${closeWord}` });
     }
+    // reversals: main/pullback leg and confirmed/early are information (backtest 2027-01-01, all markets: pullback-leg
+    // and early reversals did better, +91.9R over 169 trades vs +15.9R over 87 on the main leg); plan void still fails
+    if (rev) for (let k = legFrom; k < lines.length; k++) if (lines[k].ok !== false) lines[k] = { ok: 'info', pass: lines[k].ok === true, text: lines[k].text };
     if (rev) {
       // a reversal belongs at a turn of the parent's swings
       const top = ev.side === 'SELL';
       lines.push(lg.atExtreme
         ? { ok: true, text: `At a ${T(pTf)} swing turn: ${Math.abs(ext - (top ? pb.lastHigh : pb.lastLow)) <= 0.3 * pb.atr ? `tests the ${T(pTf)} swing ${top ? 'high' : 'low'} ${fmt(top ? pb.lastHigh : pb.lastLow)}` : `end of a ${lg.run.toFixed(1)} ATR ${T(pTf)} ${pb.leg}-leg`}` }
-        : { ok: null, text: `Mid-leg on the ${T(pTf)}: not at a ${T(pTf)} swing ${top ? 'high' : 'low'} (${T(pTf)} leg only ${Number.isFinite(lg.run) ? lg.run.toFixed(1) : '?'} ATR)` });
+        // a fail: mid-leg reversals lost on every timeframe (backtest 2027-01-01: 66 trades, 12% win, -28.5R)
+        : { ok: false, text: `Mid-leg on the ${T(pTf)}: not at a ${T(pTf)} swing ${top ? 'high' : 'low'} (${T(pTf)} leg only ${Number.isFinite(lg.run) ? lg.run.toFixed(1) : '?'} ATR)` });
       const pl = ctx.parentLevels && levelNear(ctx.parentLevels, [ext, ev.liquidity, ev.protected], 0.3);
       const wantRole = top ? 'resistance' : 'support';
       if (pl && (pl.role === wantRole || pl.flipped)) {
