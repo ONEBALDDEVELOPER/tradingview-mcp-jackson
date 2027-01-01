@@ -125,10 +125,15 @@ export function buildChecklist(ev, ctx) {
   // 5. Chasing
   // (not on the early heads-ups: before the break, price is meant to be away from the level)
   if (!['warning', 'line'].includes(ev.type) && Number.isFinite(lastClose) && Number.isFinite(ev.level) && a > 0) {
-    const dist = Math.abs(lastClose - ev.level) / a;
-    const ok = dist <= cfg.chaseAtr;
-    lines.push({ ok, text: ok ? `Price ${dist.toFixed(1)} ATR from the level: not chasing`
-      : `Price ${dist.toFixed(1)} ATR from the level: don't chase, wait for the retest` });
+    // chasing = price already gone past the level in the trade's direction; on the other side it is still waiting
+    const past = (ev.side === 'BUY' ? lastClose - ev.level : ev.level - lastClose) / a;
+    const dist = Math.abs(past);
+    if (past < 0) lines.push({ ok: true, text: `Price ${dist.toFixed(1)} ATR ${ev.side === 'BUY' ? 'below' : 'above'} the level: not chasing (waiting for the close through it)` });
+    else {
+      const ok = dist <= cfg.chaseAtr;
+      lines.push({ ok, text: ok ? `Price ${dist.toFixed(1)} ATR from the level: not chasing`
+        : `Price ${dist.toFixed(1)} ATR from the level: don't chase, wait for the retest` });
+    }
   }
 
   // 6. Session (first minutes of the New York open)
