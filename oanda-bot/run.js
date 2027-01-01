@@ -158,7 +158,7 @@ async function buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, candles) {
       level: f(ev.level), protectedLevel: f(ev.protected), liquidity: ev.liquidity != null ? f(ev.liquidity) : undefined,
       liquiditySwept: ev.swept, entry: f(ev.entry), stop: f(ev.stop), target: f(ev.target), rr: params.rr,
       atr: f(ev.atr), higherTimeframes: htfBias, zone: cl.zone || 'none at the level',
-      checklistVerdict: cl.verdict, checklist: cl.lines.map((l) => `${l.ok === true ? 'PASS' : l.ok === false ? 'FAIL' : 'CAUTION'}: ${l.text}`),
+      checklistVerdict: cl.verdict, checklist: cl.lines.map((l) => `${l.ok === true ? 'PASS' : l.ok === false ? 'FAIL' : l.ok === 'info' ? 'INFO' : 'CAUTION'}: ${l.text}`),
       instrumentValidated: Boolean(inst.validated),
       dailyLevelsNearPrice: levelsToDraw(daily).map((l) => `${l.label} ${f(l.price)}${l.tags.length ? ' (' + l.tags.join(', ') + ')' : ''}`),
     };

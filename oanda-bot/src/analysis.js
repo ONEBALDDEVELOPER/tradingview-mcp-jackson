@@ -90,7 +90,8 @@ export function buildChecklist(ev, ctx) {
     lines.push(choch
       ? { ok: true, text: 'CHoCH confirmed on a candle close' }
       : { ok: null, text: `Not a CHoCH yet: needs a candle close ${ev.side === 'SELL' ? 'below' : 'above'} the level` });
-    lines.push({ ok: ev.swept ? true : null, text: ev.swept ? 'Liquidity swept' : `Liquidity at ${fmt(ev.liquidity)} not swept yet` });
+    // information only: in the backtest of 2027-01-01 trades that swept first did worse (66 trades -6.3R vs 223 +73.3R)
+    lines.push({ ok: 'info', swept: Boolean(ev.swept), text: ev.swept ? `Liquidity at ${fmt(ev.liquidity)} swept` : `Liquidity at ${fmt(ev.liquidity)} not swept (not needed)` });
   } else {
     lines.push(ev.type === 'line'
       ? { ok: null, text: `Not broken yet: needs a candle close ${ev.side === 'BUY' ? 'above' : 'below'} the line` }
@@ -155,6 +156,6 @@ export function buildChecklist(ev, ctx) {
 }
 
 export function renderChecklist(cl) {
-  const icon = (ok) => (ok === true ? '✅' : ok === false ? '❌' : '⚠️');
+  const icon = (ok) => (ok === true ? '✅' : ok === false ? '❌' : ok === 'info' ? 'ℹ️' : '⚠️');
   return cl.lines.map((l) => `${icon(l.ok)} ${l.text}`).join('\n');
 }
