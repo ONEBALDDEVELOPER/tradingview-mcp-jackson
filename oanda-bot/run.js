@@ -117,8 +117,12 @@ async function buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, candles) {
   const name = inst.label || inst.name;
   const dot = ev.side === 'BUY' ? '🟢' : '🔴';
   const stage = (TEXT[ev.strategy][ev.type] || (() => ev.type))(ev, f);
+  // reversal entries the checklist marks WAIT are flagged SKIP, without a position size. Backtest 2027-01-01
+  // (5000 candles, alerted markets): skipping them kept +138.9R over 111 trades vs +127.9R over 198, worst run -6R vs -20R
+  const skip = ev.strategy === 'indication' && ev.type === 'entry' && cl.lines.some((l) => l.ok === false);
   const lines = [
     `${dot} <b>${ev.side} · ${tg.html(name)} ${tf.toUpperCase()}</b> · ${STRAT_NAME[ev.strategy]}`,
+    ...(skip ? [`⛔ <b>SKIP</b> (checklist WAIT: ${cl.lines.filter((l) => l.ok === false).length} rule(s) fail, see ❌ below)`] : []),
     tg.html(stage),
   ];
   if (ev.type === 'warning') {
@@ -130,7 +134,7 @@ async function buildAlert(inst, tf, bars, ev, a, htfBias, usdJpy, candles) {
   const tradeStages = ['armed', 'entry', 'choch', 'indication', 'rearmed'];
   if (tradeStages.includes(ev.type) && Number.isFinite(ev.stop) && Number.isFinite(ev.target)) {
     lines.push(`Entry <b>${f(ev.entry)}</b> · SL <b>${f(ev.stop)}</b> · TP <b>${f(ev.target)}</b> (${params.rr}R)${ev.type === 'choch' ? ' (planned)' : ''}`);
-    const sz = await positionSize(inst, feedFor(inst), ev.entry, ev.stop, cfg, usdJpy);
+    const sz = skip ? null : await positionSize(inst, feedFor(inst), ev.entry, ev.stop, cfg, usdJpy);
     if (sz && Number.isFinite(sz.units)) {
       const lots = sz.lots != null ? `${sz.lots.toFixed(2)} lots (${Math.round(sz.units)} units)` : `${sz.units.toFixed(2)} units`;
       lines.push(`Size: ${lots} · risk ${sz.riskAmt.toFixed(0)} ${sz.currency} (${cfg.risk.riskPercent}%${sz.source === 'config' ? ', config balance' : ''})`);
