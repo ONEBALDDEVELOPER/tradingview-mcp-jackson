@@ -51,7 +51,7 @@ const SHORT = { indication: 'reversal', continuation: 'breakthrough' };
 const TEXT = {
   indication: {
     warning: (e, f) => `Failed ${e.side === 'SELL' ? 'HH' : 'LL'} (warning only). Watch the indication level ${f(e.level)}: a candle CLOSE ${e.side === 'SELL' ? 'below' : 'above'} it = CHoCH.`,
-    choch: (e, f) => `CHoCH. Closed ${e.side === 'SELL' ? 'below' : 'above'} ${f(e.level)}. Wait for the correction to sweep ${f(e.liquidity)} and come back to the level.`,
+    choch: (e, f) => `CHoCH. Closed ${e.side === 'SELL' ? 'below' : 'above'} ${f(e.level)}. Wait for the correction back to the level (a sweep of ${f(e.liquidity)} is not needed).`,
     sweep: (e, f) => `Liquidity at ${f(e.liquidity)} swept. Watch for price back at the indication level ${f(e.level)}.`,
     armed: (e, f) => `ARMED${e.swept ? '' : ' (no sweep yet)'}. ${e.side === 'SELL' ? 'Sell' : 'Buy'} stop at ${f(e.level)}; entry needs a candle CLOSE through it.`,
     entry: (e, f) => `ENTRY${e.swept ? '' : ' (no sweep)'}. Price closed through the indication level ${f(e.level)}.`,
